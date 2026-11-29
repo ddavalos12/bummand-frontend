@@ -8,6 +8,15 @@ import {
 } from "@/lib/constantes-biblia";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { BookOpen, Sparkles, Check, ChevronRight } from "lucide-react";
 import { clienteApi } from "@/lib/cliente-api";
 
@@ -149,26 +158,33 @@ export function SelectorCitaBiblica({
         {/* 1. Selector de Libro */}
         <div className="sm:col-span-1 space-y-1">
           <span className="text-[11px] font-semibold text-slate-600 block">Libro</span>
-          <select
-            value={libro}
-            onChange={(e) => manejarCambioLibro(e.target.value)}
-            className="w-full text-xs rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#007BBE] shadow-2xs"
-          >
-            <optgroup label="Nuevo Testamento (Recomendado)">
-              {LIBROS_BIBLIA.filter((l) => l.testamento === "NT").map((l) => (
-                <option key={l.nombre} value={l.nombre}>
-                  {l.nombre} ({l.capitulos} cap.)
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Antiguo Testamento">
-              {LIBROS_BIBLIA.filter((l) => l.testamento === "AT").map((l) => (
-                <option key={l.nombre} value={l.nombre}>
-                  {l.nombre} ({l.capitulos} cap.)
-                </option>
-              ))}
-            </optgroup>
-          </select>
+          <Select value={libro} onValueChange={(val) => val && manejarCambioLibro(val)}>
+            <SelectTrigger className="w-full h-9 text-xs rounded-xl border border-slate-200 bg-white px-2.5 text-slate-800 shadow-2xs">
+              <SelectValue placeholder="Seleccionar libro" />
+            </SelectTrigger>
+            <SelectContent className="bg-white border-[#E5E7EB] rounded-xl max-h-72 z-[120]">
+              <SelectGroup>
+                <SelectLabel className="text-[10px] font-bold uppercase text-[#007BBE]">
+                  Nuevo Testamento (Recomendado)
+                </SelectLabel>
+                {LIBROS_BIBLIA.filter((l) => l.testamento === "NT").map((l) => (
+                  <SelectItem key={l.nombre} value={l.nombre} className="text-xs">
+                    {l.nombre} ({l.capitulos} cap.)
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+              <SelectGroup>
+                <SelectLabel className="text-[10px] font-bold uppercase text-[#035683]">
+                  Antiguo Testamento
+                </SelectLabel>
+                {LIBROS_BIBLIA.filter((l) => l.testamento === "AT").map((l) => (
+                  <SelectItem key={l.nombre} value={l.nombre} className="text-xs">
+                    {l.nombre} ({l.capitulos} cap.)
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </div>
 
         {/* 2. Selector de Capítulo */}

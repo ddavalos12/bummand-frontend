@@ -141,7 +141,6 @@ export function FormularioCargaNotasEstudiante({
     if (!val) return;
     set_semestre_seleccionado(val);
     if (val === "s2_2026") set_semestre_etiqueta("Semestre II · 2026 (En Curso)");
-    else if (val === "s1_2026") set_semestre_etiqueta("Semestre I · 2026");
     else if (val === "s2_2025") set_semestre_etiqueta("Semestre II · 2025");
     else if (val === "s1_2025") set_semestre_etiqueta("Semestre I · 2025");
     set_expediente_enviado(false);
@@ -369,7 +368,6 @@ export function FormularioCargaNotasEstudiante({
                   </SelectTrigger>
                   <SelectContent className="rounded-xl border-[#E5E7EB]">
                     <SelectItem value="s2_2026" className="text-xs font-medium">Semestre II · 2026 (Gestión en Curso)</SelectItem>
-                    <SelectItem value="s1_2026" className="text-xs font-medium">Semestre I · 2026</SelectItem>
                     <SelectItem value="s2_2025" className="text-xs font-medium">Semestre II · 2025</SelectItem>
                     <SelectItem value="s1_2025" className="text-xs font-medium">Semestre I · 2025</SelectItem>
                   </SelectContent>

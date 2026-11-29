@@ -8,6 +8,13 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Printer,
   UserCheck,
   FileText,
@@ -560,22 +567,28 @@ export function FormularioF03({
                   Autocompletado Activo
                 </Badge>
               </div>
-              <select
-                value={iglesia_seleccionada_id}
+              <Select
+                value={String(iglesia_seleccionada_id)}
                 disabled={respuestas_bloqueadas}
-                onChange={(e) => manejarSeleccionIglesia(e.target.value)}
-                className="w-full h-9 text-xs font-medium rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#00ABBD] disabled:bg-slate-50 disabled:opacity-85"
+                onValueChange={(val) => val && manejarSeleccionIglesia(val)}
               >
-                {lista_iglesias.map((ig) => {
-                  const pastor = (ig as any).pastor_nombre || (ig as any).pastor || "";
-                  return (
-                    <option key={ig.id} value={String(ig.id)}>
-                      {ig.nombre} {pastor ? `· ${pastor}` : ""}
-                    </option>
-                  );
-                })}
-                <option value="manual">Otra congregación no listada (Ingreso manual)</option>
-              </select>
+                <SelectTrigger className="w-full h-9 text-xs font-medium rounded-xl border border-[#E5E7EB] bg-white px-2.5 text-slate-800 disabled:bg-slate-50 disabled:opacity-85">
+                  <SelectValue placeholder="Seleccionar congregación o sede" />
+                </SelectTrigger>
+                <SelectContent className="bg-white border-[#E5E7EB] rounded-xl max-h-72 z-[120]">
+                  {lista_iglesias.map((ig) => {
+                    const pastor = (ig as any).pastor_nombre || (ig as any).pastor || "";
+                    return (
+                      <SelectItem key={ig.id} value={String(ig.id)} className="text-xs">
+                        {ig.nombre} {pastor ? `· ${pastor}` : ""}
+                      </SelectItem>
+                    );
+                  })}
+                  <SelectItem value="manual" className="text-xs">
+                    Otra congregación no listada (Ingreso manual)
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           )}
 

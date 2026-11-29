@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SeleccionadorFecha } from "@/components/ui/seleccionador-fecha";
+import { Combobox } from "@/components/ui/combobox";
 import {
   FileText,
   Download,
@@ -115,19 +116,23 @@ export function VisorReportesPdf() {
         const resp = await clienteApi.get<any>("/becarios");
         const datos = Array.isArray(resp) ? resp : resp?.items || resp?.data || [];
         if (!cancelado && Array.isArray(datos)) {
-          const mapeados = datos.map((b: any) => ({
-            id: Number(b.id),
-            nombre: String(b.usuario?.nombre || b.nombre || `Becario #${b.id}`),
-            ci: String(b.ci || "Sin CI"),
-            carrera: String(b.carrera || "Carrera BUMAND"),
-            universidad: String(b.universidad || "Universidad"),
-            sede: String(b.lugar_practica?.nombre || b.ubicacion || "Oficina Central Diaconía IFD - El Alto"),
-            m1: 0,
-            m2: 0,
-            m3: 0,
-            m4: 0,
-            m5: 0,
-          }));
+          const mapeados = datos
+            .map((b: any) => ({
+              id: Number(b.id),
+              nombre: String(b.usuario?.nombre || b.nombre || `Becario #${b.id}`),
+              ci: String(b.ci || "Sin CI"),
+              carrera: String(b.carrera || "Carrera BUMAND"),
+              universidad: String(b.universidad || "Universidad"),
+              sede: String(b.lugar_practica?.nombre || b.ubicacion || "Oficina Central Diaconía IFD - El Alto"),
+              m1: 0,
+              m2: 0,
+              m3: 0,
+              m4: 0,
+              m5: 0,
+            }))
+            .sort((a: BecarioReporteItem, b: BecarioReporteItem) =>
+              a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" })
+            );
           set_lista_becarios(mapeados);
           if (mapeados.length > 0 && !mapeados.some((m: any) => m.id === estudiante_seleccionado_id)) {
             set_estudiante_seleccionado_id(mapeados[0].id);
@@ -963,28 +968,20 @@ export function VisorReportesPdf() {
                 <User className="w-3.5 h-3.5 text-[#00ABBD]" />
                 Seleccionar Estudiante Becario (Nómina BUMAND)
               </label>
-              <Select
-                value={String(estudiante_seleccionado_id)}
-                onValueChange={(val) => val && set_estudiante_seleccionado_id(Number(val))}
-              >
-                <SelectTrigger className="h-10 text-xs font-semibold border-[#E5E7EB] bg-slate-50 rounded-xl">
-                  <SelectValue placeholder="Seleccione un estudiante" />
-                </SelectTrigger>
-                <SelectContent className="bg-white border-[#E5E7EB] max-h-72">
-                  {lista_becarios.map((becario) => (
-                    <SelectItem
-                      key={becario.id}
-                      value={String(becario.id)}
-                      etiqueta={`${becario.nombre} (${becario.carrera})`}
-                    >
-                      <div className="flex flex-col py-0.5 text-left">
-                        <span className="font-semibold text-slate-800">{becario.nombre}</span>
-                        <span className="text-[11px] text-slate-500">CI: {becario.ci} · {becario.carrera}</span>
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Combobox
+                buscable={true}
+                valor={String(estudiante_seleccionado_id)}
+                alCambiar={(val) => val && set_estudiante_seleccionado_id(Number(val))}
+                placeholder="Seleccione un estudiante becario"
+                placeholderBusqueda="Buscar por nombre, CI o carrera..."
+                textoVacio="No se encontraron becarios con ese criterio."
+                opciones={lista_becarios.map((becario) => ({
+                  valor: String(becario.id),
+                  etiqueta: becario.nombre,
+                  descripcion: `CI: ${becario.ci} · ${becario.carrera}`,
+                }))}
+                className="w-full"
+              />
             </div>
 
             {/* Selector de Mes */}

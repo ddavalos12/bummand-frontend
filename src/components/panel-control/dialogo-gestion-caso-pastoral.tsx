@@ -18,6 +18,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   HeartHandshake,
   CheckCircle2,
   Clock,
@@ -250,15 +257,19 @@ export function DialogoGestionCasoPastoral({
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold text-[#035683]">Nivel de Prioridad Pastoral</Label>
-              <select
+              <Select
                 value={prioridad}
-                onChange={(e) => set_prioridad(e.target.value as any)}
-                className="w-full h-8 px-2.5 rounded-lg border border-[#E5E7EB] bg-slate-50 text-xs text-[#1E293B]"
+                onValueChange={(val) => val && set_prioridad(val as any)}
               >
-                <option value="ALTA">Alta (Intervención Inmediata)</option>
-                <option value="MEDIA">Media (Acompañamiento Regular)</option>
-                <option value="BAJA">Baja (Seguimiento Preventivo)</option>
-              </select>
+                <SelectTrigger className="w-full h-8 px-2.5 rounded-xl border border-[#E5E7EB] bg-slate-50 text-xs text-[#1E293B]">
+                  <SelectValue placeholder="Seleccionar prioridad" />
+                </SelectTrigger>
+                <SelectContent className="bg-white border-[#E5E7EB] rounded-xl z-[120]">
+                  <SelectItem value="ALTA" className="text-xs">Alta (Intervención Inmediata)</SelectItem>
+                  <SelectItem value="MEDIA" className="text-xs">Media (Acompañamiento Regular)</SelectItem>
+                  <SelectItem value="BAJA" className="text-xs">Baja (Seguimiento Preventivo)</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

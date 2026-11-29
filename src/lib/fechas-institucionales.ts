@@ -254,14 +254,7 @@ export function obtenerRangoMesAnteriorLaPaz(mes_referencia?: string): RangoMesI
 }
 
 export function obtenerRangoSemestreActualLaPaz(): RangoFechasInstitucional & { etiqueta: string } {
-  const { ano, mes } = obtenerPartesFechaLaPaz();
-  if (mes <= 6) {
-    return {
-      inicio: `${ano}-01-01`,
-      fin: `${ano}-06-30`,
-      etiqueta: `Semestre I-${ano}`,
-    };
-  }
+  const { ano } = obtenerPartesFechaLaPaz();
   return {
     inicio: `${ano}-07-01`,
     fin: `${ano}-12-31`,

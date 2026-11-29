@@ -39,6 +39,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SeleccionadorFecha } from "@/components/ui/seleccionador-fecha";
+import { SelectorUbicacionGoogleMaps } from "@/components/lugares-practica/selector-ubicacion-google-maps";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -2744,6 +2745,17 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                 <Navigation className="w-3.5 h-3.5 text-[#00ABBD]" />
                 Geocerca y Coordenadas GPS de Marcación
               </span>
+
+              <SelectorUbicacionGoogleMaps
+                latitud={parseFloat(cambio_latitud) || -16.500054}
+                longitud={parseFloat(cambio_longitud) || -68.173455}
+                radio_tolerancia_m={parseInt(cambio_radio, 10) || 120}
+                alCambiarUbicacion={(lat, lng, direccion_encontrada) => {
+                  set_cambio_latitud(lat.toFixed(6));
+                  set_cambio_longitud(lng.toFixed(6));
+                  if (direccion_encontrada) set_cambio_referencia(direccion_encontrada);
+                }}
+              />
 
               <div className="grid grid-cols-3 gap-2">
                 <div>

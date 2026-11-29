@@ -1655,10 +1655,17 @@ async function generarCorteHorasVivo(
   }
 
   const filas: FilaCorteHorasPdfCliente[] = registros.map((r) => {
-    const es_lideres = r.tipo === "escuela_lideres";
+    const tipo_efectivo =
+      tipo_actividad && tipo_actividad !== "todas" ? tipo_actividad : r.tipo;
+    const es_lideres = tipo_efectivo === "escuela_lideres";
+    const es_servicio = tipo_efectivo === "acciones_servicio";
     const retraso = Number(r.minutos_retraso || 0);
     const fecha_str = r.fecha ? String(r.fecha).slice(0, 10) : ini;
-    const hora_prev = es_lideres ? "14:30:00" : r.hora_prevista || "08:00:00";
+    const hora_prev = es_lideres
+      ? "Todos los viernes 14:30"
+      : es_servicio
+      ? ""
+      : r.hora_prevista || "";
     const cumplido = es_lideres
       ? "00:00:00"
       : !r.hora_salida && !r.horas_trabajadas
@@ -1671,7 +1678,13 @@ async function generarCorteHorasVivo(
     return {
       becario_nombre: r.becario?.usuario?.nombre || r.becario?.nombre || `Becario #${r.becario_id}`,
       unidad: r.bloque || r.becario?.lugar_practica?.nombre || r.becario?.ubicacion || "Oficina Central",
-      requerido: `${fecha_str} (${hora_prev})`,
+      requerido: es_lideres
+        ? "Todos los viernes 14:30"
+        : es_servicio
+        ? ""
+        : hora_prev
+        ? `${fecha_str} (${hora_prev})`
+        : fecha_str,
       cumplido,
       puntualidad: r.hora_ingreso || "-",
       retraso: retraso > 0 ? `+${retraso}m` : "0m",

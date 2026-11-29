@@ -563,7 +563,7 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#035683]">
-              Tramos de Transporte (Ingreso Libre o Detección GPS)
+              Solo Punto Inicial y Punto Final con GPS
             </span>
             <button
               type="button"
@@ -590,7 +590,7 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
               <MapPin className="w-4 h-4 text-[#E2694B] shrink-0" />
               <div className="flex-1">
                 <span className="text-[10px] font-mono text-muted-foreground uppercase block leading-none mb-1">
-                  Punto de Origen (Escriba o fije con GPS)
+                  Punto Inicial — Origen (Fijar con GPS o escribir)
                 </span>
                 <Input
                   placeholder="Ej: Calle o zona de partida"
@@ -637,7 +637,7 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
               <MapPin className="w-4 h-4 text-[#007BBE] shrink-0" />
               <div className="flex-1">
                 <span className="text-[10px] font-mono text-muted-foreground uppercase block leading-none mb-1">
-                  Punto de Destino (Escriba o fije con GPS)
+                  Punto Final — Destino (Fijar con GPS o escribir)
                 </span>
                 <Input
                   placeholder="Ej: Calle, zona o sede de llegada"
@@ -670,14 +670,14 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
           </div>
         </div>
 
-        {/* Trazado de Calles Declaradas (Opcional / Autocompletado) */}
+        {/* Trazado de Calles Declaradas (Opcional / Texto libre sin GPS ni internet) */}
         <div>
           <Label className="font-mono text-[10px] font-bold tracking-wider text-[#007BBE] uppercase mb-1.5 flex items-center justify-between">
             <span className="flex items-center gap-1">
               <Navigation className="w-3 h-3 text-[#00ABBD]" />
-              Calles y Paradas Intermedias Declaradas
+              Tramo intermedio / Calles o transbordos
             </span>
-            <span className="text-muted-foreground font-normal lowercase text-[10px]">(opcional)</span>
+            <span className="text-muted-foreground font-normal lowercase text-[10px]">(opcional — sin GPS ni internet)</span>
           </Label>
           <Input
             placeholder="Ej: Ceja El Alto → Av. Naciones Unidas → Estación Central"
@@ -686,7 +686,7 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
             className="bg-white border-[#E5E7EB] h-9 text-xs rounded-xl focus:ring-[#00ABBD]"
           />
           <p className="text-[10px] text-muted-foreground mt-1">
-            Indique las avenidas, líneas de teleférico o transbordos para auditoría de pasajes.
+            Solo se requieren Punto Inicial y Punto Final con GPS. Este tramo intermedio es texto libre opcional sin GPS ni internet.
           </p>
         </div>
 

@@ -55,6 +55,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SeleccionadorFecha } from "@/components/ui/seleccionador-fecha";
+import { SelectorUbicacionGoogleMaps } from "@/components/lugares-practica/selector-ubicacion-google-maps";
 import {
   TarjetaSpotlight,
   BotonJuicy,
@@ -81,7 +82,7 @@ export interface EventoGeolocalizado {
   id: number;
   titulo: string;
   descripcion: string;
-  tipo_evento: "taller" | "retiro" | "servicio_diaconal" | "reunion" | "escuela_lideres_especial";
+  tipo_evento: string;
   fecha: string;
   hora_inicio: string;
   hora_fin: string;
@@ -93,6 +94,14 @@ export interface EventoGeolocalizado {
   total_convocados: number;
   asistencias: AsistenciaBecarioEvento[];
 }
+
+const TIPOS_EVENTO_ESTANDAR = [
+  "escuela_lideres_especial",
+  "taller",
+  "servicio_diaconal",
+  "retiro",
+  "reunion",
+] as const;
 
 const PREDETERMINADOS_GPS = [
   {
@@ -133,7 +142,8 @@ export function GestionEventos() {
 
   const [edit_titulo, set_edit_titulo] = useState("");
   const [edit_descripcion, set_edit_descripcion] = useState("");
-  const [edit_tipo, set_edit_tipo] = useState<EventoGeolocalizado["tipo_evento"]>("escuela_lideres_especial");
+  const [edit_tipo, set_edit_tipo] = useState<string>("escuela_lideres_especial");
+  const [edit_tipo_personalizado, set_edit_tipo_personalizado] = useState("");
   const [edit_estado, set_edit_estado] = useState<EventoGeolocalizado["estado"]>("programado");
   const [edit_fecha, set_edit_fecha] = useState<Date | undefined>(new Date());
   const [edit_hora_inicio, set_edit_hora_inicio] = useState("08:30");
@@ -191,7 +201,8 @@ export function GestionEventos() {
   // Formulario nuevo evento
   const [nuevo_titulo, set_nuevo_titulo] = useState("");
   const [nueva_descripcion, set_nueva_descripcion] = useState("");
-  const [nuevo_tipo, set_nuevo_tipo] = useState<EventoGeolocalizado["tipo_evento"]>("escuela_lideres_especial");
+  const [nuevo_tipo, set_nuevo_tipo] = useState<string>("escuela_lideres_especial");
+  const [nuevo_tipo_personalizado, set_nuevo_tipo_personalizado] = useState("");
   const [nueva_fecha, set_nueva_fecha] = useState<Date | undefined>(new Date());
   const [nueva_hora_inicio, set_nueva_hora_inicio] = useState("08:30");
   const [nueva_hora_fin, set_nueva_hora_fin] = useState("13:00");
@@ -231,7 +242,14 @@ export function GestionEventos() {
     set_evento_a_editar(ev);
     set_edit_titulo(ev.titulo);
     set_edit_descripcion(ev.descripcion);
-    set_edit_tipo(ev.tipo_evento);
+    const es_tipo_estandar = (TIPOS_EVENTO_ESTANDAR as readonly string[]).includes(ev.tipo_evento);
+    if (es_tipo_estandar) {
+      set_edit_tipo(ev.tipo_evento);
+      set_edit_tipo_personalizado("");
+    } else {
+      set_edit_tipo("otro");
+      set_edit_tipo_personalizado(ev.tipo_evento || "");
+    }
     set_edit_estado(ev.estado);
     try {
       const partes = ev.fecha.split("-").map(Number);
@@ -264,6 +282,11 @@ export function GestionEventos() {
   const manejarGuardarEdicion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!evento_a_editar || !edit_titulo.trim()) return;
+    const tipo_final = edit_tipo === "otro" ? edit_tipo_personalizado.trim() : edit_tipo;
+    if (!tipo_final) {
+      toast.error("Debes especificar el tipo de evento personalizado.");
+      return;
+    }
 
     set_guardando_edicion(true);
     const fecha_str = edit_fecha ? format(edit_fecha, "yyyy-MM-dd") : evento_a_editar.fecha;
@@ -274,7 +297,7 @@ export function GestionEventos() {
     const payload = {
       titulo: edit_titulo.trim(),
       descripcion: edit_descripcion.trim(),
-      tipo_evento: edit_tipo,
+      tipo_evento: tipo_final,
       estado: edit_estado,
       fecha: fecha_str,
       hora_inicio: edit_hora_inicio,
@@ -428,6 +451,11 @@ export function GestionEventos() {
   const manejarCrearEvento = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nuevo_titulo.trim()) return;
+    const tipo_final = nuevo_tipo === "otro" ? nuevo_tipo_personalizado.trim() : nuevo_tipo;
+    if (!tipo_final) {
+      toast.error("Debes especificar el tipo de evento personalizado.");
+      return;
+    }
 
     const fecha_str = nueva_fecha ? format(nueva_fecha, "yyyy-MM-dd") : format(new Date(), "yyyy-MM-dd");
     const lat = parseFloat(nueva_latitud) || -16.500054;
@@ -437,7 +465,7 @@ export function GestionEventos() {
     const payload = {
       titulo: nuevo_titulo.trim(),
       descripcion: nueva_descripcion.trim(),
-      tipo_evento: nuevo_tipo,
+      tipo_evento: tipo_final,
       fecha: fecha_str,
       hora_inicio: nueva_hora_inicio,
       hora_fin: nueva_hora_fin,
@@ -463,7 +491,7 @@ export function GestionEventos() {
       id: id_generado,
       titulo: nuevo_titulo.trim(),
       descripcion: nueva_descripcion.trim(),
-      tipo_evento: nuevo_tipo,
+      tipo_evento: tipo_final,
       fecha: fecha_str,
       hora_inicio: nueva_hora_inicio,
       hora_fin: nueva_hora_fin,
@@ -487,6 +515,8 @@ export function GestionEventos() {
     // Resetear formulario
     set_nuevo_titulo("");
     set_nueva_descripcion("");
+    set_nuevo_tipo("escuela_lideres_especial");
+    set_nuevo_tipo_personalizado("");
   };
 
   const manejarDescargarActaPdf = async (_evento: EventoGeolocalizado) => {
@@ -745,7 +775,7 @@ export function GestionEventos() {
     }
   };
 
-  const formatearTipo = (_tipo: EventoGeolocalizado["tipo_evento"]) => {
+  const formatearTipo = (_tipo: string) => {
     switch (_tipo) {
       case "escuela_lideres_especial":
         return "Escuela de Líderes Especial";
@@ -758,7 +788,7 @@ export function GestionEventos() {
       case "reunion":
         return "Reunión Convocada";
       default:
-        return _tipo;
+        return _tipo?.trim() || "Evento Institucional";
     }
   };
 
@@ -856,7 +886,10 @@ export function GestionEventos() {
                     <Select
                       value={nuevo_tipo}
                       onValueChange={(val: any) => {
-                        if (val) set_nuevo_tipo(val);
+                        if (val) {
+                          set_nuevo_tipo(val);
+                          if (val !== "otro") set_nuevo_tipo_personalizado("");
+                        }
                       }}
                     >
                       <SelectTrigger className="w-full h-10 text-xs border-[#E5E7EB] rounded-xl bg-white">
@@ -868,6 +901,7 @@ export function GestionEventos() {
                         <SelectItem value="servicio_diaconal">Servicio Diaconal</SelectItem>
                         <SelectItem value="retiro">Retiro Espiritual</SelectItem>
                         <SelectItem value="reunion">Reunión Ordinaria</SelectItem>
+                        <SelectItem value="otro">Otro</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -881,6 +915,23 @@ export function GestionEventos() {
                     />
                   </div>
                 </div>
+
+                {nuevo_tipo === "otro" && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="nuevo-tipo-personalizado" className="text-xs font-semibold text-[#035683]">
+                      Especificar tipo de evento *
+                    </Label>
+                    <Input
+                      id="nuevo-tipo-personalizado"
+                      required
+                      maxLength={80}
+                      placeholder="Ej: Campamento Juvenil, Visita Comunitaria..."
+                      value={nuevo_tipo_personalizado}
+                      onChange={(e) => set_nuevo_tipo_personalizado(e.target.value)}
+                      className="h-10 text-xs border-[#E5E7EB] rounded-xl focus-visible:ring-[#00ABBD]"
+                    />
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
@@ -930,6 +981,17 @@ export function GestionEventos() {
                       ))}
                     </div>
                   </div>
+
+                  <SelectorUbicacionGoogleMaps
+                    latitud={parseFloat(nueva_latitud) || -16.500054}
+                    longitud={parseFloat(nueva_longitud) || -68.173455}
+                    radio_tolerancia_m={parseInt(nuevo_radio, 10) || 100}
+                    alCambiarUbicacion={(lat, lng, direccion_encontrada) => {
+                      set_nueva_latitud(lat.toFixed(6));
+                      set_nueva_longitud(lng.toFixed(6));
+                      if (direccion_encontrada) set_nueva_referencia(direccion_encontrada);
+                    }}
+                  />
 
                   <div className="grid grid-cols-3 gap-2 pt-1">
                     <div>
@@ -1197,7 +1259,10 @@ export function GestionEventos() {
                   <Select
                     value={edit_tipo}
                     onValueChange={(val: any) => {
-                      if (val) set_edit_tipo(val);
+                      if (val) {
+                        set_edit_tipo(val);
+                        if (val !== "otro") set_edit_tipo_personalizado("");
+                      }
                     }}
                   >
                     <SelectTrigger className="w-full h-10 text-xs border-[#E5E7EB] rounded-xl bg-white">
@@ -1209,6 +1274,7 @@ export function GestionEventos() {
                       <SelectItem value="servicio_diaconal">Servicio Diaconal</SelectItem>
                       <SelectItem value="retiro">Retiro Espiritual</SelectItem>
                       <SelectItem value="reunion">Reunión Ordinaria</SelectItem>
+                      <SelectItem value="otro">Otro</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -1233,6 +1299,23 @@ export function GestionEventos() {
                   </Select>
                 </div>
               </div>
+
+              {edit_tipo === "otro" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-tipo-personalizado" className="text-xs font-semibold text-[#035683]">
+                    Especificar tipo de evento *
+                  </Label>
+                  <Input
+                    id="edit-tipo-personalizado"
+                    required
+                    maxLength={80}
+                    placeholder="Ej: Campamento Juvenil, Visita Comunitaria..."
+                    value={edit_tipo_personalizado}
+                    onChange={(e) => set_edit_tipo_personalizado(e.target.value)}
+                    className="h-10 text-xs border-[#E5E7EB] rounded-xl focus-visible:ring-[#00ABBD]"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
@@ -1293,6 +1376,17 @@ export function GestionEventos() {
                     ))}
                   </div>
                 </div>
+
+                <SelectorUbicacionGoogleMaps
+                  latitud={parseFloat(edit_latitud) || -16.500054}
+                  longitud={parseFloat(edit_longitud) || -68.173455}
+                  radio_tolerancia_m={parseInt(edit_radio, 10) || 100}
+                  alCambiarUbicacion={(lat, lng, direccion_encontrada) => {
+                    set_edit_latitud(lat.toFixed(6));
+                    set_edit_longitud(lng.toFixed(6));
+                    if (direccion_encontrada) set_edit_referencia(direccion_encontrada);
+                  }}
+                />
 
                 <div className="grid grid-cols-3 gap-2 pt-1">
                   <div>
@@ -1425,6 +1519,17 @@ export function GestionEventos() {
                     </button>
                   ))}
                 </div>
+
+                <SelectorUbicacionGoogleMaps
+                  latitud={parseFloat(cambio_latitud) || -16.500054}
+                  longitud={parseFloat(cambio_longitud) || -68.173455}
+                  radio_tolerancia_m={parseInt(cambio_radio, 10) || 120}
+                  alCambiarUbicacion={(lat, lng, direccion_encontrada) => {
+                    set_cambio_latitud(lat.toFixed(6));
+                    set_cambio_longitud(lng.toFixed(6));
+                    if (direccion_encontrada) set_cambio_referencia(direccion_encontrada);
+                  }}
+                />
 
                 {/* Coordenadas y Radio */}
                 <div className="grid grid-cols-3 gap-2 pt-1">

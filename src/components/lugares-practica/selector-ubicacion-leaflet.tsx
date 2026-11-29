@@ -3,14 +3,15 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { MapPin, Navigation, Compass, Crosshair } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { MapPin, Navigation, Compass, Crosshair, Search } from "lucide-react";
 import { toast } from "sonner";
 
 interface PropsSelectorUbicacionLeaflet {
   latitud: number;
   longitud: number;
   radio_tolerancia_m: number;
-  alCambiarUbicacion: (lat: number, lng: number) => void;
+  alCambiarUbicacion: (lat: number, lng: number, direccion_encontrada?: string) => void;
 }
 
 const PRESETS_GEOGRAFICOS = [
@@ -34,6 +35,8 @@ export function SelectorUbicacionLeaflet({
 
   const [obteniendo_gps, set_obteniendo_gps] = useState(false);
   const [cargando, set_cargando] = useState(true);
+  const [consulta_lugar, set_consulta_lugar] = useState("");
+  const [buscando_lugar, set_buscando_lugar] = useState(false);
 
   // Inicializar Leaflet
   useEffect(() => {
@@ -130,11 +133,20 @@ export function SelectorUbicacionLeaflet({
         });
 
         set_cargando(false);
+        setTimeout(() => {
+          mapa.invalidateSize();
+        }, 150);
       }
     });
 
     return () => {
       cancelado = true;
+      if (mapa_ref.current) {
+        mapa_ref.current.remove();
+        mapa_ref.current = null;
+        marcador_ref.current = null;
+        circulo_ref.current = null;
+      }
     };
   }, []);
 
@@ -182,19 +194,80 @@ export function SelectorUbicacionLeaflet({
     );
   }, [alCambiarUbicacion]);
 
+  const manejarBuscarLugar = useCallback(async () => {
+    const texto = consulta_lugar.trim();
+    if (!texto) return;
+
+    set_buscando_lugar(true);
+    try {
+      const resp = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(`${texto}, Bolivia`)}`,
+        { headers: { "Accept-Language": "es" } }
+      );
+      if (resp.ok) {
+        const datos = await resp.json();
+        if (Array.isArray(datos) && datos.length > 0) {
+          const lat = parseFloat(parseFloat(datos[0].lat).toFixed(6));
+          const lng = parseFloat(parseFloat(datos[0].lon).toFixed(6));
+          alCambiarUbicacion(lat, lng, datos[0].display_name);
+          toast.success("Lugar ubicado en el mapa", {
+            description: datos[0].display_name,
+          });
+          set_buscando_lugar(false);
+          return;
+        }
+      }
+      toast.error("No se encontró la dirección o punto de referencia.");
+    } catch {
+      toast.error("No se pudo buscar el lugar en este momento.");
+    } finally {
+      set_buscando_lugar(false);
+    }
+  }, [consulta_lugar, alCambiarUbicacion]);
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between text-xs">
         <span className="font-semibold text-[#035683] flex items-center gap-1.5">
           <MapPin className="w-4 h-4 text-[#00ABBD]" />
-          Ubicación Geodésica de la Sede
+          Ubicación Geodésica en Mapa Interactivo
         </span>
-        <Badge variant="outline" className="text-[10px] text-muted-foreground border-[#E5E7EB]">
+        <Badge variant="outline" className="text-[10px] text-muted-foreground border-[#E5E7EB] rounded-full">
           Arrastra el marcador o haz clic
         </Badge>
       </div>
 
-      <div className="relative w-full h-52 rounded-xl border border-[#E5E7EB] overflow-hidden bg-slate-100 shadow-2xs">
+      {/* Buscador de lugar / dirección */}
+      <div className="flex items-center gap-1.5">
+        <div className="relative flex-1">
+          <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Input
+            type="text"
+            value={consulta_lugar}
+            onChange={(e) => set_consulta_lugar(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                manejarBuscarLugar();
+              }
+            }}
+            placeholder="Buscar zona, avenida o iglesia (ej. Ceja El Alto, Iglesia Sinai)..."
+            className="h-8 pl-8 text-xs border-[#E5E7EB] rounded-xl bg-white"
+          />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={buscando_lugar || !consulta_lugar.trim()}
+          onClick={manejarBuscarLugar}
+          className="h-8 px-3 text-xs border-[#E5E7EB] hover:border-[#00ABBD] text-[#035683] rounded-xl font-medium"
+        >
+          {buscando_lugar ? "Buscando..." : "Buscar"}
+        </Button>
+      </div>
+
+      <div className="relative w-full h-[250px] rounded-xl border border-[#E5E7EB] overflow-hidden bg-slate-100 shadow-2xs">
         {cargando && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-white/90 text-xs text-[#035683] gap-2">
             <Compass className="w-6 h-6 text-[#00ABBD] animate-spin" />

@@ -16,6 +16,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   HeartHandshake,
   User,
   Church,
@@ -168,17 +175,21 @@ export function DialogoNuevoCasoPastoral({
             <Label className="text-xs font-bold text-[#035683]">
               Seleccionar Becario / Estudiante:
             </Label>
-            <select
-              value={becario_id_seleccionado}
-              onChange={(e) => set_becario_id_seleccionado(Number(e.target.value))}
-              className="w-full text-xs p-2 rounded-lg border border-[#E5E7EB] bg-white text-[#035683] font-medium focus:outline-none focus:ring-2 focus:ring-[#035683]"
+            <Select
+              value={String(becario_id_seleccionado)}
+              onValueChange={(val) => val && set_becario_id_seleccionado(Number(val))}
             >
-              {becariosDisponibles.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.nombre} — {b.carrera}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger className="w-full h-9 text-xs px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#035683] font-medium">
+                <SelectValue placeholder="Seleccionar becario" />
+              </SelectTrigger>
+              <SelectContent className="bg-white border-[#E5E7EB] rounded-xl max-h-64 z-[120]">
+                {becariosDisponibles.map((b) => (
+                  <SelectItem key={b.id} value={String(b.id)} className="text-xs">
+                    {b.nombre} — {b.carrera}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           {/* Origen del Caso */}

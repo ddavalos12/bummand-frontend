@@ -107,7 +107,7 @@ import {
 } from "./evaluaciones-datos-semestre";
 
 export interface PeriodoSemestral {
-  id: "s2" | "s1";
+  id: "s2";
   titulo: string;
   subtitulo: string;
   rango: string;
@@ -241,15 +241,8 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
       rango: "Julio – Diciembre 2026",
       habilitado: true,
     },
-    {
-      id: "s1",
-      titulo: "Semestre I · 2026",
-      subtitulo: "Cerrado — enero a junio",
-      rango: "Enero – Junio 2026",
-      habilitado: false,
-    },
   ]);
-  const [periodo_activo, set_periodo_activo] = useState<"s2" | "s1">("s2");
+  const [periodo_activo, set_periodo_activo] = useState<"s2">("s2");
 
   // Ponderaciones oficiales (Base 20% adaptable)
   const [modulos, set_modulos] = useState<ModuloPonderado[]>(MODULOS_OFICIALES);
@@ -805,7 +798,7 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
   const ponderaciones_validas = suma_ponderaciones === 100;
   const periodo_actual_info = periodos.find((p) => p.id === periodo_activo) || periodos[0];
 
-  const alternarEstadoPeriodo = (id_periodo: "s2" | "s1", e: React.MouseEvent) => {
+  const alternarEstadoPeriodo = (id_periodo: "s2", e: React.MouseEvent) => {
     e.stopPropagation();
     set_periodos((prev) =>
       prev.map((p) => {
@@ -1770,8 +1763,8 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                   becarios_semestre_disponibles.find((b) => b.id === becario_carga_id)?.universidad ||
                   "Universidad"
                 }
-                periodo_id={periodo_activo === "s2" ? 2 : 1}
-                periodo_nombre={periodo_activo === "s2" ? "Semestre II - 2026" : "Semestre I - 2026"}
+                periodo_id={2}
+                periodo_nombre="Semestre II - 2026"
                 alAbrirVisor={(titulo, nombre_archivo, url) => {
                   set_visor_documento({
                     abierto: true,

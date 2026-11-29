@@ -10,6 +10,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -891,17 +898,21 @@ export function EvaluacionSocioeconomicaVista() {
                           ? `Seleccionar Becario para Auditar Respuestas (${nomina_para_rol.length} Becarios Designados)`
                           : `Seleccionar Becario para Auditar Respuestas (${nomina_para_rol.length} Becarios Activos)`}
                       </Label>
-                      <select
-                        value={becario_seleccionado_id}
-                        onChange={(e) => seleccionarBecario(Number(e.target.value))}
-                        className="w-full h-10 px-3 rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] text-xs font-bold text-[#035683] focus:outline-none focus:ring-2 focus:ring-[#00ABBD]"
+                      <Select
+                        value={String(becario_seleccionado_id)}
+                        onValueChange={(val) => val && seleccionarBecario(Number(val))}
                       >
-                        {nomina_para_rol.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.nombre_completo} — C.I. {b.ci} ({b.universidad} · {b.carrera})
-                          </option>
-                        ))}
-                      </select>
+                        <SelectTrigger className="w-full h-10 px-3 rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] text-xs font-bold text-[#035683]">
+                          <SelectValue placeholder="Seleccionar becario" />
+                        </SelectTrigger>
+                        <SelectContent className="bg-white border-[#E5E7EB] rounded-xl max-h-72 z-[120]">
+                          {nomina_para_rol.map((b) => (
+                            <SelectItem key={b.id} value={String(b.id)} className="text-xs">
+                              {b.nombre_completo} — C.I. {b.ci} ({b.universidad} · {b.carrera})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
 
                     {/* Indicadores en Vivo de Puntaje y Semáforo */}
@@ -1273,18 +1284,22 @@ export function EvaluacionSocioeconomicaVista() {
                       </div>
                       <div className="space-y-1">
                         <Label className="text-xs font-semibold">Bloque / Categoría</Label>
-                        <select
+                        <Select
                           value={form_categoria}
-                          onChange={(e) =>
-                            set_form_categoria(e.target.value as Exclude<CategoriaBienestar, "todas">)
+                          onValueChange={(val) =>
+                            val && set_form_categoria(val as Exclude<CategoriaBienestar, "todas">)
                           }
-                          className="w-full h-9 px-3 rounded-md border border-[#E5E7EB] bg-white text-xs font-medium text-[#035683]"
                         >
-                          <option value="Hogar e Ingresos">Hogar e Ingresos</option>
-                          <option value="Salud y Servicios Básicos">Salud y Servicios Básicos</option>
-                          <option value="Convivencia y Seguridad">Convivencia y Seguridad</option>
-                          <option value="Estudios y Proyecto de Vida">Estudios y Proyecto de Vida</option>
-                        </select>
+                          <SelectTrigger className="w-full h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#035683]">
+                            <SelectValue placeholder="Seleccionar categoría" />
+                          </SelectTrigger>
+                          <SelectContent className="bg-white border-[#E5E7EB] rounded-xl z-[120]">
+                            <SelectItem value="Hogar e Ingresos" className="text-xs">Hogar e Ingresos</SelectItem>
+                            <SelectItem value="Salud y Servicios Básicos" className="text-xs">Salud y Servicios Básicos</SelectItem>
+                            <SelectItem value="Convivencia y Seguridad" className="text-xs">Convivencia y Seguridad</SelectItem>
+                            <SelectItem value="Estudios y Proyecto de Vida" className="text-xs">Estudios y Proyecto de Vida</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                       <div className="space-y-1 md:col-span-3">
                         <Label className="text-xs font-semibold">Enunciado Oficial de la Pregunta</Label>

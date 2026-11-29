@@ -5,14 +5,15 @@ import { useGoogleMaps } from "@/hooks/use-google-maps";
 import { SelectorUbicacionLeaflet } from "./selector-ubicacion-leaflet";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { MapPin, Navigation, Compass, Crosshair, AlertCircle } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { MapPin, Navigation, Compass, Crosshair, AlertCircle, Search } from "lucide-react";
 import { toast } from "sonner";
 
 interface PropsSelectorUbicacion {
   latitud: number;
   longitud: number;
   radio_tolerancia_m: number;
-  alCambiarUbicacion: (lat: number, lng: number) => void;
+  alCambiarUbicacion: (lat: number, lng: number, direccion_encontrada?: string) => void;
 }
 
 const PRESETS_GEOGRAFICOS = [
@@ -36,22 +37,15 @@ export function SelectorUbicacionGoogleMaps({
   const circulo_ref = useRef<google.maps.Circle | null>(null);
 
   const [obteniendo_gps, set_obteniendo_gps] = useState(false);
+  const [consulta_lugar, set_consulta_lugar] = useState("");
+  const [buscando_lugar, set_buscando_lugar] = useState(false);
 
-  // Si no hay una clave API válida configurada o falló, usar el selector libre sin popups ni marcas de agua
-  if (!tiene_clave_valida || fallo_autenticacion || Boolean(error_carga)) {
-    return (
-      <SelectorUbicacionLeaflet
-        latitud={latitud}
-        longitud={longitud}
-        radio_tolerancia_m={radio_tolerancia_m}
-        alCambiarUbicacion={alCambiarUbicacion}
-      />
-    );
-  }
+  const usar_respaldo_leaflet = !tiene_clave_valida || fallo_autenticacion || Boolean(error_carga);
 
   // Inicializar Google Maps cuando el SDK esté disponible
   useEffect(() => {
     if (
+      usar_respaldo_leaflet ||
       !esta_cargado ||
       !contenedor_mapa_ref.current ||
       typeof window === "undefined" ||
@@ -94,7 +88,7 @@ export function SelectorUbicacionGoogleMaps({
           map: mapa,
           draggable: true,
           animation: window.google.maps.Animation?.DROP,
-          title: "Ubicación Geodésica de la Sede",
+          title: "Ubicación Geodésica",
         });
         marcador_ref.current = marcador;
 
@@ -136,11 +130,18 @@ export function SelectorUbicacionGoogleMaps({
     } catch (e) {
       console.warn("[SelectorUbicacionGoogleMaps] Error al instanciar Google Maps:", e);
     }
-  }, [esta_cargado]);
+
+    return () => {
+      instancia_mapa_ref.current = null;
+      marcador_ref.current = null;
+      circulo_ref.current = null;
+    };
+  }, [esta_cargado, usar_respaldo_leaflet]);
 
   // Actualizar la posición cuando las coordenadas cambian externamente
   useEffect(() => {
     if (
+      usar_respaldo_leaflet ||
       !instancia_mapa_ref.current ||
       !marcador_ref.current ||
       !circulo_ref.current ||
@@ -159,14 +160,14 @@ export function SelectorUbicacionGoogleMaps({
     } catch (e) {
       console.warn("[SelectorUbicacionGoogleMaps] Error al reposicionar:", e);
     }
-  }, [latitud, longitud]);
+  }, [latitud, longitud, usar_respaldo_leaflet]);
 
   // Actualizar el radio cuando cambia el input numérico
   useEffect(() => {
-    if (!circulo_ref.current) return;
+    if (usar_respaldo_leaflet || !circulo_ref.current) return;
     const radio_seguro = radio_tolerancia_m > 0 ? radio_tolerancia_m : 80;
     circulo_ref.current.setRadius(radio_seguro);
-  }, [radio_tolerancia_m]);
+  }, [radio_tolerancia_m, usar_respaldo_leaflet]);
 
   // Obtener ubicación GPS real del navegador
   const manejarObtenerUbicacionActual = useCallback(() => {
@@ -192,6 +193,71 @@ export function SelectorUbicacionGoogleMaps({
     );
   }, [alCambiarUbicacion]);
 
+  const manejarBuscarLugar = useCallback(async () => {
+    const texto = consulta_lugar.trim();
+    if (!texto) return;
+
+    set_buscando_lugar(true);
+    try {
+      if (typeof window !== "undefined" && window.google?.maps?.Geocoder) {
+        const geocoder = new window.google.maps.Geocoder();
+        const resultados = await new Promise<google.maps.GeocoderResult[]>((resolve, reject) => {
+          geocoder.geocode({ address: `${texto}, Bolivia`, region: "BO" }, (res, status) => {
+            if (status === "OK" && res && res.length > 0) resolve(res);
+            else reject(new Error(status));
+          });
+        });
+        const ubicacion = resultados[0].geometry.location;
+        const lat = parseFloat(ubicacion.lat().toFixed(6));
+        const lng = parseFloat(ubicacion.lng().toFixed(6));
+        alCambiarUbicacion(lat, lng, resultados[0].formatted_address);
+        toast.success("Lugar encontrado en Google Maps", {
+          description: resultados[0].formatted_address,
+        });
+        set_buscando_lugar(false);
+        return;
+      }
+    } catch {
+      // Continuar con Nominatim si Geocoder falla
+    }
+
+    try {
+      const resp = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(`${texto}, Bolivia`)}`,
+        { headers: { "Accept-Language": "es" } }
+      );
+      if (resp.ok) {
+        const datos = await resp.json();
+        if (Array.isArray(datos) && datos.length > 0) {
+          const lat = parseFloat(parseFloat(datos[0].lat).toFixed(6));
+          const lng = parseFloat(parseFloat(datos[0].lon).toFixed(6));
+          alCambiarUbicacion(lat, lng, datos[0].display_name);
+          toast.success("Lugar ubicado en el mapa", {
+            description: datos[0].display_name,
+          });
+          set_buscando_lugar(false);
+          return;
+        }
+      }
+      toast.error("No se encontró la dirección o punto de referencia.");
+    } catch {
+      toast.error("No se pudo buscar el lugar en este momento.");
+    } finally {
+      set_buscando_lugar(false);
+    }
+  }, [consulta_lugar, alCambiarUbicacion]);
+
+  if (usar_respaldo_leaflet) {
+    return (
+      <SelectorUbicacionLeaflet
+        latitud={latitud}
+        longitud={longitud}
+        radio_tolerancia_m={radio_tolerancia_m}
+        alCambiarUbicacion={alCambiarUbicacion}
+      />
+    );
+  }
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between text-xs">
@@ -199,13 +265,43 @@ export function SelectorUbicacionGoogleMaps({
           <MapPin className="w-4 h-4 text-[#00ABBD]" />
           Ubicación Geodésica en Google Maps
         </span>
-        <Badge variant="outline" className="text-[10px] text-muted-foreground border-[#E5E7EB]">
+        <Badge variant="outline" className="text-[10px] text-muted-foreground border-[#E5E7EB] rounded-full">
           Arrastra el marcador o haz clic
         </Badge>
       </div>
 
+      {/* Buscador de lugar / dirección */}
+      <div className="flex items-center gap-1.5">
+        <div className="relative flex-1">
+          <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Input
+            type="text"
+            value={consulta_lugar}
+            onChange={(e) => set_consulta_lugar(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                manejarBuscarLugar();
+              }
+            }}
+            placeholder="Buscar zona, avenida o iglesia (ej. Ceja El Alto, Iglesia Sinai)..."
+            className="h-8 pl-8 text-xs border-[#E5E7EB] rounded-xl bg-white"
+          />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={buscando_lugar || !consulta_lugar.trim()}
+          onClick={manejarBuscarLugar}
+          className="h-8 px-3 text-xs border-[#E5E7EB] hover:border-[#00ABBD] text-[#035683] rounded-xl font-medium"
+        >
+          {buscando_lugar ? "Buscando..." : "Buscar"}
+        </Button>
+      </div>
+
       {/* Contenedor del Mapa Interactivo */}
-      <div className="relative w-full h-52 rounded-xl border border-[#E5E7EB] overflow-hidden bg-slate-100 shadow-2xs">
+      <div className="relative w-full h-[250px] rounded-xl border border-[#E5E7EB] overflow-hidden bg-slate-100 shadow-2xs">
         {cargando && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-white/90 text-xs text-[#035683] gap-2">
             <Compass className="w-6 h-6 text-[#00ABBD] animate-spin" />

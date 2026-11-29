@@ -34,6 +34,13 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { SeleccionadorFecha } from "@/components/ui/seleccionador-fecha";
 import {
   Dialog,
@@ -140,6 +147,7 @@ export interface FilaHorarioApoyo {
   miercoles: string;
   jueves: string;
   viernes: string;
+  sabado: string;
   destacada?: boolean;
 }
 
@@ -259,18 +267,20 @@ function construirFilaHorarioBecario(b: any, idx: number): FilaHorarioApoyo {
     miercoles: obtenerDia(3, ["miercoles", "miércoles", "mie"]),
     jueves: obtenerDia(4, ["jueves", "jue"]),
     viernes: obtenerDia(5, ["viernes", "vie"]),
+    sabado: obtenerDia(6, ["sabado", "sábado", "sab", "sáb"]),
   };
 }
 
 function resumirHorarioBecario(fila?: FilaHorarioApoyo): string {
-  if (!fila) return "Sin horario asignado";
+  if (!fila) return "";
   const dias: string[] = [];
   if (fila.lunes !== "—") dias.push(`Lun ${fila.lunes}`);
   if (fila.martes !== "—") dias.push(`Mar ${fila.martes}`);
   if (fila.miercoles !== "—") dias.push(`Mié ${fila.miercoles}`);
   if (fila.jueves !== "—") dias.push(`Jue ${fila.jueves}`);
   if (fila.viernes !== "—") dias.push(`Vie ${fila.viernes}`);
-  return dias.length > 0 ? dias.join(", ") : "Sin horario asignado";
+  if (fila.sabado !== "—") dias.push(`Sáb ${fila.sabado}`);
+  return dias.join(", ");
 }
 
 const CONFIGURACION_GRAFICO = {
@@ -337,11 +347,14 @@ export function PanelControlVista() {
     miercoles: { activo: true, inicio: "08:00", fin: "12:00" },
     jueves: { activo: false, inicio: "08:00", fin: "12:00" },
     viernes: { activo: true, inicio: "08:00", fin: "12:00" },
+    sabado: { activo: false, inicio: "08:30", fin: "10:00" },
   });
 
   // Filtros de la Matriz de Horarios
   const [busqueda_horario, set_busqueda_horario] = useState<string>("");
-  const [filtro_dia_horario, set_filtro_dia_horario] = useState<"todos" | "lunes" | "martes" | "miercoles" | "jueves" | "viernes">("todos");
+  const [filtro_dia_horario, set_filtro_dia_horario] = useState<
+    "todos" | "lunes" | "martes" | "miercoles" | "jueves" | "viernes" | "sabado"
+  >("todos");
 
   // --- CÁLCULO DINÁMICO DE SEMANA PARA AUDITORÍA Y CORTE ---
   const info_semana = useMemo(() => {
@@ -647,7 +660,15 @@ export function PanelControlVista() {
       }
 
       if (Array.isArray(res_periodos) && res_periodos.length > 0) {
-        const mapeados: PeriodoAcademicoItem[] = res_periodos.map((p: any) => {
+        const periodos_filtrados = res_periodos.filter((p: any) => {
+          const nombre_limpio = String(p.nombre || "").trim();
+          const es_semestre_i_2026 =
+            (/semestre\s*i(\b|[^i])/i.test(nombre_limpio) && /2026/.test(nombre_limpio)) ||
+            /1\/2026|2026-1/i.test(nombre_limpio);
+          return !es_semestre_i_2026;
+        });
+
+        const mapeados: PeriodoAcademicoItem[] = periodos_filtrados.map((p: any) => {
           const abierto = String(p.estado || "").toLowerCase() === "abierto";
           const fecha_ini = p.fecha_inicio ? new Date(p.fecha_inicio) : new Date();
           const anio = !isNaN(fecha_ini.getTime()) ? fecha_ini.getFullYear() : 2026;
@@ -657,7 +678,7 @@ export function PanelControlVista() {
             gestion: anio,
             semestre: String(p.nombre || "").includes("II") ? "II" : "I",
             estado: abierto ? "vigente" : "cerrado",
-            estado_texto: abierto ? "En Curso / Vigente" : "Cerrado / Auditado",
+            estado_texto: abierto ? "En Curso / Vigente" : "Cerrado",
             total_becarios: Array.isArray(res_becarios) ? res_becarios.length : 0,
             promedio_general: "0.0%",
           };
@@ -704,7 +725,11 @@ export function PanelControlVista() {
             }>;
           };
           conteo?: { dias_permiso_aprobado?: number };
-        }>(`/dashboard/seguimiento-semanal?fecha=${info_semana.inicio_iso}`);
+        }>(
+          `/dashboard/seguimiento-semanal?fecha=${info_semana.inicio_iso}${
+            filtro_tipo_actividad !== "todas" ? `&tipo=${filtro_tipo_actividad}` : ""
+          }`
+        );
 
         if (cancelado || !res) return;
 
@@ -794,7 +819,7 @@ export function PanelControlVista() {
     return () => {
       cancelado = true;
     };
-  }, [info_semana.inicio_iso, info_semana.etiqueta, horarios_lista]);
+  }, [info_semana.inicio_iso, info_semana.etiqueta, horarios_lista, filtro_tipo_actividad]);
 
   const aplicarRangoRapido = (tipo: "este_mes" | "ultimo_trimestre" | "semestre_actual" | "personalizado") => {
     set_tipo_rango(tipo);
@@ -941,6 +966,7 @@ export function PanelControlVista() {
     if (filtro_dia_horario === "miercoles") return fila.miercoles !== "—";
     if (filtro_dia_horario === "jueves") return fila.jueves !== "—";
     if (filtro_dia_horario === "viernes") return fila.viernes !== "—";
+    if (filtro_dia_horario === "sabado") return fila.sabado !== "—";
     return true;
   });
 
@@ -1013,6 +1039,7 @@ export function PanelControlVista() {
       miercoles: parsearRangoDia(becario.miercoles),
       jueves: parsearRangoDia(becario.jueves),
       viernes: parsearRangoDia(becario.viernes),
+      sabado: parsearRangoDia(becario.sabado),
     });
 
     const sede_actual =
@@ -1037,19 +1064,27 @@ export function PanelControlVista() {
     const formatearDia = (d: { activo: boolean; inicio: string; fin: string }) =>
       d.activo ? `${d.inicio}-${d.fin}` : "—";
 
+    const calcularHorasDia = (inicio: string, fin: string) => {
+      const [h_i, m_i] = inicio.split(":").map(Number);
+      const [h_f, m_f] = fin.split(":").map(Number);
+      const diff = h_f * 60 + m_f - (h_i * 60 + m_i);
+      return diff > 0 ? Math.round((diff / 60) * 10) / 10 : 4.0;
+    };
+
     const dias_payload = [
       { dia_semana: 1, ...dias_detallados_edit.lunes },
       { dia_semana: 2, ...dias_detallados_edit.martes },
       { dia_semana: 3, ...dias_detallados_edit.miercoles },
       { dia_semana: 4, ...dias_detallados_edit.jueves },
       { dia_semana: 5, ...dias_detallados_edit.viernes },
+      { dia_semana: 6, ...dias_detallados_edit.sabado },
     ]
       .filter((d) => d.activo)
       .map((d) => ({
         dia_semana: d.dia_semana,
         hora_inicio: d.inicio,
         hora_fin: d.fin,
-        horas_diarias: 4.0,
+        horas_diarias: calcularHorasDia(d.inicio, d.fin),
       }));
 
     const lugar_seleccionado = lugares_practica_lista.find((l) => l.nombre === sede_edit);
@@ -1072,6 +1107,7 @@ export function PanelControlVista() {
                 miercoles: formatearDia(dias_detallados_edit.miercoles),
                 jueves: formatearDia(dias_detallados_edit.jueves),
                 viernes: formatearDia(dias_detallados_edit.viernes),
+                sabado: formatearDia(dias_detallados_edit.sabado),
               }
             : item
         )
@@ -1094,7 +1130,7 @@ export function PanelControlVista() {
     periodos_lista.find((p) => p.id === periodo_academico) ||
     periodos_lista[0] || {
       id: "actual",
-      etiqueta: "Periodo Vigente",
+      etiqueta: "Semestre II - 2026",
       gestion: 2026,
       semestre: "II",
       estado: "vigente",
@@ -1911,7 +1947,13 @@ export function PanelControlVista() {
                               </div>
                             </td>
                             <td className="py-2.5 px-3 text-muted-foreground">{item.carrera}</td>
-                            <td className="py-2.5 px-3 font-mono text-xs text-[#5B6D77]">{item.horario_asignado}</td>
+                            <td className="py-2.5 px-3 font-mono text-xs text-[#5B6D77]">
+                              {filtro_tipo_actividad === "escuela_lideres"
+                                ? "Todos los viernes 14:30"
+                                : filtro_tipo_actividad === "acciones_servicio"
+                                ? ""
+                                : item.horario_asignado}
+                            </td>
                             <td className="py-2.5 px-3 text-center">
                               {item.asistio ? (
                                 <div className="inline-flex items-center gap-1.5">
@@ -1970,20 +2012,31 @@ export function PanelControlVista() {
             <div className="flex items-center gap-2 flex-wrap">
               <div className="flex items-center gap-1 overflow-x-auto">
                 <span className="text-xs font-mono text-muted-foreground mr-1 shrink-0">Día:</span>
-                {(["todos", "lunes", "martes", "miercoles", "jueves", "viernes"] as const).map((dia) => (
-                  <button
-                    key={dia}
-                    type="button"
-                    onClick={() => set_filtro_dia_horario(dia)}
-                    className={`text-xs px-2.5 py-1 rounded-lg font-bold capitalize transition-all cursor-pointer ${
-                      filtro_dia_horario === dia
-                        ? "bg-[#035683] text-white shadow-xs"
-                        : "bg-slate-100 text-[#5B6D77] hover:bg-slate-200"
-                    }`}
-                  >
-                    {dia === "miercoles" ? "Mié" : dia.slice(0, 3)}
-                  </button>
-                ))}
+                {(["todos", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"] as const).map((dia) => {
+                  const etiquetas_dia: Record<string, string> = {
+                    todos: "Todos",
+                    lunes: "Lun",
+                    martes: "Mar",
+                    miercoles: "Mié",
+                    jueves: "Jue",
+                    viernes: "Vie",
+                    sabado: "Sáb",
+                  };
+                  return (
+                    <button
+                      key={dia}
+                      type="button"
+                      onClick={() => set_filtro_dia_horario(dia)}
+                      className={`text-xs px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                        filtro_dia_horario === dia
+                          ? "bg-[#035683] text-white shadow-xs"
+                          : "bg-slate-100 text-[#5B6D77] hover:bg-slate-200"
+                      }`}
+                    >
+                      {etiquetas_dia[dia]}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="flex items-center gap-1.5 pl-2 border-l border-[#E5E7EB]">
@@ -2043,13 +2096,14 @@ export function PanelControlVista() {
                       <th className="py-3 px-3 font-mono text-center">Miércoles</th>
                       <th className="py-3 px-3 font-mono text-center">Jueves</th>
                       <th className="py-3 px-3 font-mono text-center">Viernes</th>
+                      <th className="py-3 px-3 font-mono text-center">Sábado</th>
                       <th className="py-3 px-3 text-center">Gestión</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E5E7EB]/60">
                     {horarios_filtrados.length === 0 ? (
                       <tr>
-                        <td colSpan={11} className="py-8 text-center text-muted-foreground text-xs">
+                        <td colSpan={12} className="py-8 text-center text-muted-foreground text-xs">
                           No se encontraron becarios programados con los criterios de búsqueda aplicados.
                         </td>
                       </tr>
@@ -2138,6 +2192,15 @@ export function PanelControlVista() {
                               </span>
                             )}
                           </td>
+                          <td className="py-2.5 px-3 font-mono text-center whitespace-nowrap">
+                            {fila.sabado === "—" ? (
+                              <span className="text-muted-foreground/40">—</span>
+                            ) : (
+                              <span className="bg-slate-100 px-2 py-0.5 rounded text-[11px] font-semibold text-[#035683]">
+                                {fila.sabado}
+                              </span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3 text-center">
                             <Button
                               size="sm"
@@ -2190,20 +2253,24 @@ export function PanelControlVista() {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap shrink-0">
-              <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-[#E5E7EB] shadow-xs">
-                <History className="w-4 h-4 text-muted-foreground" />
-                <span className="text-xs font-medium text-[#035683]">Periodo:</span>
-                <select
-                  value={periodo_academico}
-                  onChange={(e) => set_periodo_academico(e.target.value)}
-                  className="text-xs font-semibold bg-transparent text-[#035683] border-none focus:outline-hidden cursor-pointer pr-1"
+              <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-[#E5E7EB] shadow-xs">
+                <History className="w-4 h-4 text-muted-foreground shrink-0" />
+                <span className="text-xs font-medium text-[#035683] shrink-0">Periodo:</span>
+                <Select
+                  value={periodo_seleccionado_obj.id}
+                  onValueChange={(val) => val && set_periodo_academico(val)}
                 >
-                  {(periodos_lista.length > 0 ? periodos_lista : [periodo_seleccionado_obj]).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.etiqueta} ({p.estado === "vigente" ? "Vigente" : "Auditado"})
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger className="h-7 border-none shadow-none text-xs font-semibold text-[#035683] bg-transparent px-1.5 focus:ring-0 min-w-[180px]">
+                    <SelectValue placeholder="Seleccionar periodo" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border-[#E5E7EB] rounded-xl">
+                    {(periodos_lista.length > 0 ? periodos_lista : [periodo_seleccionado_obj]).map((p) => (
+                      <SelectItem key={p.id} value={p.id} className="text-xs font-medium">
+                        {p.etiqueta} ({p.estado === "vigente" ? "Vigente" : "Cerrado"})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               <Button
@@ -2234,7 +2301,7 @@ export function PanelControlVista() {
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>
-                  <strong>Archivo Académico Auditado ({periodo_seleccionado_obj.etiqueta}):</strong> Las notas y ponderaciones de este periodo están formalmente cerradas y respaldadas en acta por la Junta de Diaconía IFD. Este módulo se encuentra en modo <em>sólo lectura</em>.
+                  <strong>Archivo Académico Histórico ({periodo_seleccionado_obj.etiqueta}):</strong> Las notas y ponderaciones de este periodo están formalmente cerradas y respaldadas en acta por la Junta de Diaconía IFD. Este módulo se encuentra en modo <em>sólo lectura</em>.
                 </span>
               </div>
               <Badge variant="outline" className="font-mono text-[10px] bg-white border-amber-300 text-amber-800 shrink-0 self-start sm:self-center">
@@ -2638,27 +2705,28 @@ export function PanelControlVista() {
                     {lugares_practica_lista.length} {lugares_practica_lista.length === 1 ? "sede habilitada" : "sedes habilitadas"} con geocerca WGS84
                   </span>
                 </Label>
-                <select
-                  value={sede_edit}
-                  onChange={(e) => set_sede_edit(e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#1E293B] focus:border-[#00ABBD] focus:outline-hidden"
-                >
-                  {(lugares_practica_lista.length > 0
-                    ? lugares_practica_lista.map((l) => l.nombre)
-                    : ["Oficina Central Diaconía IFD - El Alto"]
-                  ).map((agencia) => (
-                    <option key={agencia} value={agencia}>
-                      {agencia}
-                    </option>
-                  ))}
-                </select>
+                <Select value={sede_edit} onValueChange={(val) => val && set_sede_edit(val)}>
+                  <SelectTrigger className="w-full h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#1E293B] focus:ring-[#00ABBD]">
+                    <SelectValue placeholder="Seleccionar sede de práctica" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border-[#E5E7EB] rounded-xl z-[120]">
+                    {(lugares_practica_lista.length > 0
+                      ? lugares_practica_lista.map((l) => l.nombre)
+                      : ["Oficina Central Diaconía IFD - El Alto"]
+                    ).map((agencia) => (
+                      <SelectItem key={agencia} value={agencia} className="text-xs">
+                        {agencia}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               {/* PASO 3: GRILLA SEMANAL FLEXIBLE DÍA POR DÍA */}
               <div className="space-y-2.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                   <div>
-                    <Label className="text-xs font-semibold text-[#035683]">Grilla Semanal Flexible (Lun a Vie)</Label>
+                    <Label className="text-xs font-semibold text-[#035683]">Grilla Semanal Flexible (Lun a Sáb)</Label>
                     <p className="text-[11px] text-muted-foreground">Configura los días activos y ajusta el horario de entrada y salida independiente por día.</p>
                   </div>
                   {/* Presets Rápidos */}
@@ -2706,7 +2774,7 @@ export function PanelControlVista() {
                   </div>
                 </div>
 
-                {/* Listado de 5 días con horario diferenciado */}
+                {/* Listado de 6 días (Lunes a Sábado) con horario diferenciado */}
                 <div className="space-y-2 border border-[#E5E7EB] rounded-xl p-3 bg-slate-50/50">
                   {[
                     { key: "lunes", etiqueta: "Lunes" },
@@ -2714,6 +2782,7 @@ export function PanelControlVista() {
                     { key: "miercoles", etiqueta: "Miércoles" },
                     { key: "jueves", etiqueta: "Jueves" },
                     { key: "viernes", etiqueta: "Viernes" },
+                    { key: "sabado", etiqueta: "Sábado" },
                   ].map((dia) => {
                     const info_dia = dias_detallados_edit[dia.key] || { activo: false, inicio: "08:00", fin: "12:00" };
                     return (
