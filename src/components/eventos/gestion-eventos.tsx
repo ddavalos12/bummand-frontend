@@ -993,24 +993,12 @@ export function GestionEventos() {
                     }}
                   />
 
-                  <div className="grid grid-cols-3 gap-2 pt-1">
-                    <div>
-                      <Label className="text-[11px] text-muted-foreground">Latitud</Label>
-                      <Input
-                        value={nueva_latitud}
-                        onChange={(e) => set_nueva_latitud(e.target.value)}
-                        placeholder="-16.500054"
-                        className="h-9 text-xs border-[#E5E7EB] font-mono"
-                      />
-                    </div>
-                    <div>
-                      <Label className="text-[11px] text-muted-foreground">Longitud</Label>
-                      <Input
-                        value={nueva_longitud}
-                        onChange={(e) => set_nueva_longitud(e.target.value)}
-                        placeholder="-68.173455"
-                        className="h-9 text-xs border-[#E5E7EB] font-mono"
-                      />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 items-end">
+                    <div className="sm:col-span-2 p-2 rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-muted-foreground font-medium">Ubicación fijada en mapa:</span>
+                      <span className="font-mono font-semibold text-[#035683]">
+                        {nueva_latitud || "-16.500054"}, {nueva_longitud || "-68.173455"}
+                      </span>
                     </div>
                     <div>
                       <Label className="text-[11px] text-muted-foreground">Radio (Metros)</Label>
@@ -1019,7 +1007,7 @@ export function GestionEventos() {
                         value={nuevo_radio}
                         onChange={(e) => set_nuevo_radio(e.target.value)}
                         placeholder="100"
-                        className="h-9 text-xs border-[#E5E7EB] font-mono"
+                        className="h-9 text-xs border-[#E5E7EB] font-mono rounded-xl"
                       />
                     </div>
                   </div>
@@ -1388,24 +1376,12 @@ export function GestionEventos() {
                   }}
                 />
 
-                <div className="grid grid-cols-3 gap-2 pt-1">
-                  <div>
-                    <Label className="text-[11px] text-muted-foreground">Latitud</Label>
-                    <Input
-                      value={edit_latitud}
-                      onChange={(e) => set_edit_latitud(e.target.value)}
-                      placeholder="-16.500054"
-                      className="h-9 text-xs border-[#E5E7EB] font-mono"
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-[11px] text-muted-foreground">Longitud</Label>
-                    <Input
-                      value={edit_longitud}
-                      onChange={(e) => set_edit_longitud(e.target.value)}
-                      placeholder="-68.173455"
-                      className="h-9 text-xs border-[#E5E7EB] font-mono"
-                    />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 items-end">
+                  <div className="sm:col-span-2 p-2 rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-muted-foreground font-medium">Ubicación fijada en mapa:</span>
+                    <span className="font-mono font-semibold text-[#035683]">
+                      {edit_latitud || "-16.500054"}, {edit_longitud || "-68.173455"}
+                    </span>
                   </div>
                   <div>
                     <Label className="text-[11px] text-muted-foreground">Radio (Metros)</Label>
@@ -1414,7 +1390,7 @@ export function GestionEventos() {
                       value={edit_radio}
                       onChange={(e) => set_edit_radio(e.target.value)}
                       placeholder="100"
-                      className="h-9 text-xs border-[#E5E7EB] font-mono"
+                      className="h-9 text-xs border-[#E5E7EB] font-mono rounded-xl"
                     />
                   </div>
                 </div>
@@ -1531,27 +1507,13 @@ export function GestionEventos() {
                   }}
                 />
 
-                {/* Coordenadas y Radio */}
-                <div className="grid grid-cols-3 gap-2 pt-1">
-                  <div>
-                    <Label className="text-[11px] text-muted-foreground">Latitud *</Label>
-                    <Input
-                      required
-                      value={cambio_latitud}
-                      onChange={(e) => set_cambio_latitud(e.target.value)}
-                      placeholder="-16.500054"
-                      className="h-9 text-xs border-[#E5E7EB] font-mono rounded-xl"
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-[11px] text-muted-foreground">Longitud *</Label>
-                    <Input
-                      required
-                      value={cambio_longitud}
-                      onChange={(e) => set_cambio_longitud(e.target.value)}
-                      placeholder="-68.173455"
-                      className="h-9 text-xs border-[#E5E7EB] font-mono rounded-xl"
-                    />
+                {/* Coordenadas seleccionadas en mapa y Radio */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 items-end">
+                  <div className="sm:col-span-2 p-2 rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-muted-foreground font-medium">Ubicación fijada en mapa:</span>
+                    <span className="font-mono font-semibold text-[#035683]">
+                      {cambio_latitud || "-16.500054"}, {cambio_longitud || "-68.173455"}
+                    </span>
                   </div>
                   <div>
                     <Label className="text-[11px] text-muted-foreground">Radio (Metros) *</Label>

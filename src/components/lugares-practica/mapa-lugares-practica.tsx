@@ -316,35 +316,23 @@ export function MapaLugaresPractica() {
                         }}
                       />
 
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                        <div className="sm:col-span-2 p-2.5 rounded-xl bg-slate-50 border border-[#E5E7EB] flex items-center justify-between gap-2 text-xs">
+                          <span className="text-muted-foreground font-medium">Ubicación fijada en mapa:</span>
+                          <span className="font-mono font-semibold text-[#035683]">
+                            {lat_nueva}, {lng_nueva}
+                          </span>
+                        </div>
                         <div className="space-y-1">
-                          <Label className="text-xs font-semibold">Latitud WGS84</Label>
+                          <Label className="text-xs font-semibold">Radio de Tolerancia (metros)</Label>
                           <Input
-                            value={lat_nueva}
-                            onChange={(e) => set_lat_nueva(e.target.value)}
+                            type="number"
+                            value={radio_nuevo}
+                            onChange={(e) => set_radio_nuevo(e.target.value)}
                             required
                             className="h-9 font-mono text-xs border-[#E5E7EB]"
                           />
                         </div>
-                        <div className="space-y-1">
-                          <Label className="text-xs font-semibold">Longitud WGS84</Label>
-                          <Input
-                            value={lng_nueva}
-                            onChange={(e) => set_lng_nueva(e.target.value)}
-                            required
-                            className="h-9 font-mono text-xs border-[#E5E7EB]"
-                          />
-                        </div>
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-xs font-semibold">Radio de Tolerancia (metros)</Label>
-                        <Input
-                          type="number"
-                          value={radio_nuevo}
-                          onChange={(e) => set_radio_nuevo(e.target.value)}
-                          required
-                          className="h-9 font-mono text-xs border-[#E5E7EB]"
-                        />
                       </div>
                       <div className="p-3 bg-slate-50 border border-[#E5E7EB] rounded-xl text-xs space-y-2">
                         <Label className="font-semibold text-[#035683] flex items-center gap-1.5">

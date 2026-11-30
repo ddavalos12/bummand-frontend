@@ -43,6 +43,14 @@ export function SelectorUbicacionLeaflet({
     if (typeof window === "undefined" || !contenedor_ref.current) return;
 
     let cancelado = false;
+    let observador: ResizeObserver | null = null;
+
+    if (typeof ResizeObserver !== "undefined" && contenedor_ref.current) {
+      observador = new ResizeObserver(() => {
+        mapa_ref.current?.invalidateSize();
+      });
+      observador.observe(contenedor_ref.current);
+    }
 
     import("leaflet").then((L) => {
       if (cancelado || !contenedor_ref.current) return;
@@ -136,11 +144,15 @@ export function SelectorUbicacionLeaflet({
         setTimeout(() => {
           mapa.invalidateSize();
         }, 150);
+        setTimeout(() => {
+          mapa.invalidateSize();
+        }, 400);
       }
     });
 
     return () => {
       cancelado = true;
+      observador?.disconnect();
       if (mapa_ref.current) {
         mapa_ref.current.remove();
         mapa_ref.current = null;

@@ -56,19 +56,7 @@ export function VisorGoogleMapsGeocerca({
   alAbrirAjusteClave,
 }: PropsVisorGoogleMaps) {
   const { esta_cargado, cargando, error_carga, fallo_autenticacion, tiene_clave_valida } = useGoogleMaps();
-
-  // Si no hay clave API configurada o falló la autenticación con Google Cloud, usar el visor satelital y urbano libre
-  if (!tiene_clave_valida || fallo_autenticacion || Boolean(error_carga)) {
-    return (
-      <VisorLeafletGeocerca
-        sede={sede}
-        bloque_activo={bloque_activo}
-        radio_tolerancia_m={radio_tolerancia_m}
-        alSeleccionarBloque={alSeleccionarBloque}
-        alAbrirAjusteClave={alAbrirAjusteClave}
-      />
-    );
-  }
+  const usar_respaldo_leaflet = !tiene_clave_valida || fallo_autenticacion || Boolean(error_carga);
 
   const contenedor_mapa_ref = useRef<HTMLDivElement | null>(null);
 
@@ -102,6 +90,7 @@ export function VisorGoogleMapsGeocerca({
   // Inicializar Google Maps
   useEffect(() => {
     if (
+      usar_respaldo_leaflet ||
       !esta_cargado ||
       !contenedor_mapa_ref.current ||
       modo_radar ||
@@ -173,6 +162,7 @@ export function VisorGoogleMapsGeocerca({
   // Actualizar marcadores de los bloques de la sede activa
   useEffect(() => {
     if (
+      usar_respaldo_leaflet ||
       !instancia_mapa_ref.current ||
       !esta_cargado ||
       modo_radar ||
@@ -321,6 +311,18 @@ export function VisorGoogleMapsGeocerca({
       set_offset_becario({ d_lat: 0.00028, d_lng: 0.00032 });
     }
   };
+
+  if (usar_respaldo_leaflet) {
+    return (
+      <VisorLeafletGeocerca
+        sede={sede}
+        bloque_activo={bloque_activo}
+        radio_tolerancia_m={radio_tolerancia_m}
+        alSeleccionarBloque={alSeleccionarBloque}
+        alAbrirAjusteClave={alAbrirAjusteClave}
+      />
+    );
+  }
 
   return (
     <div className="relative w-full rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-sm bg-slate-900 flex flex-col min-h-[360px]">

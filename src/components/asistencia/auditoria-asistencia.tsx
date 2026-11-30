@@ -2757,26 +2757,12 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                 }}
               />
 
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <Label className="text-[11px] text-muted-foreground">Latitud *</Label>
-                  <Input
-                    required
-                    value={cambio_latitud}
-                    onChange={(e) => set_cambio_latitud(e.target.value)}
-                    placeholder="-16.500054"
-                    className="h-9 text-xs border-[#E5E7EB] font-mono rounded-xl"
-                  />
-                </div>
-                <div>
-                  <Label className="text-[11px] text-muted-foreground">Longitud *</Label>
-                  <Input
-                    required
-                    value={cambio_longitud}
-                    onChange={(e) => set_cambio_longitud(e.target.value)}
-                    placeholder="-68.173455"
-                    className="h-9 text-xs border-[#E5E7EB] font-mono rounded-xl"
-                  />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                <div className="sm:col-span-2 p-2 rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-muted-foreground font-medium">Ubicación fijada en mapa:</span>
+                  <span className="font-mono font-semibold text-[#035683]">
+                    {cambio_latitud || "-16.500054"}, {cambio_longitud || "-68.173455"}
+                  </span>
                 </div>
                 <div>
                   <Label className="text-[11px] text-muted-foreground">Radio (m) *</Label>

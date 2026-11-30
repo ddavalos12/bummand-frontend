@@ -6,7 +6,7 @@ import { SelectorUbicacionLeaflet } from "./selector-ubicacion-leaflet";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { MapPin, Navigation, Compass, Crosshair, AlertCircle, Search } from "lucide-react";
+import { MapPin, Navigation, Compass, Crosshair, Search } from "lucide-react";
 import { toast } from "sonner";
 
 interface PropsSelectorUbicacion {
@@ -310,13 +310,12 @@ export function SelectorUbicacionGoogleMaps({
         )}
 
         {error_carga && (
-          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-amber-50/95 p-4 text-center text-xs text-amber-900 gap-1.5">
-            <AlertCircle className="w-6 h-6 text-amber-600" />
-            <p className="font-bold">Google Maps en modo fuera de línea</p>
-            <p className="text-[11px] text-muted-foreground max-w-xs">
-              {error_carga}. Puede continuar ingresando las coordenadas manualmente en los campos inferiores.
-            </p>
-          </div>
+          <SelectorUbicacionLeaflet
+            latitud={latitud}
+            longitud={longitud}
+            radio_tolerancia_m={radio_tolerancia_m}
+            alCambiarUbicacion={alCambiarUbicacion}
+          />
         )}
 
         <div ref={contenedor_mapa_ref} className="w-full h-full" />

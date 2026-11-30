@@ -32,14 +32,9 @@ export function useGoogleMaps() {
       return;
     }
 
-    // Registrar interceptor de error de autenticación de Google Maps
+    // Registrar interceptor global de error de autenticación de Google Maps
     (window as any).gm_authFailure = () => {
-      set_fallo_autenticacion(true);
-      set_esta_cargado(false);
-      set_cargando(false);
-      set_error_carga(
-        "Google Maps no tiene una clave API autorizada o el proyecto no tiene facturación activa."
-      );
+      window.dispatchEvent(new CustomEvent("bumand-google-maps-auth-error"));
     };
 
     if (typeof window !== "undefined" && window.google?.maps?.Map) {
@@ -112,7 +107,19 @@ export function useGoogleMaps() {
   }, [clave_api]);
 
   useEffect(() => {
+    const manejarFalloGlobal = () => {
+      set_fallo_autenticacion(true);
+      set_esta_cargado(false);
+      set_cargando(false);
+      set_error_carga(
+        "Google Maps no tiene una clave API autorizada o el proyecto no tiene facturación activa."
+      );
+    };
+    window.addEventListener("bumand-google-maps-auth-error", manejarFalloGlobal);
     cargarScriptGoogleMaps();
+    return () => {
+      window.removeEventListener("bumand-google-maps-auth-error", manejarFalloGlobal);
+    };
   }, [cargarScriptGoogleMaps]);
 
   const guardarClaveApi = useCallback((nueva_clave: string) => {

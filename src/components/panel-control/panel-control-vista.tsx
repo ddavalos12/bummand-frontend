@@ -258,7 +258,10 @@ function construirFilaHorarioBecario(b: any, idx: number): FilaHorarioApoyo {
     becario_id: Number(b.id),
     nombre: b.nombre || b.usuario?.nombre || `Becario #${b.id}`,
     ci: ci_base ? `${ci_base}${exp}` : "—",
-    cantidad_materias: b.ceti !== null && b.ceti !== undefined ? `CETI ${b.ceti}` : "—",
+    cantidad_materias:
+      b.cantidad_materias && String(b.cantidad_materias).trim() !== ""
+        ? String(b.cantidad_materias).trim()
+        : "—",
     periodo: b.modalidad_carrera || "—",
     lugar_practica_id: b.lugar_practica_id || b.lugar_practica?.id || null,
     sede_nombre: b.lugar_practica?.nombre || "",
@@ -1049,9 +1052,15 @@ export function PanelControlVista() {
       "Oficina Central Diaconía IFD - El Alto";
     set_sede_edit(sede_actual);
 
+    const detalles_academicos = [
+      becario.periodo && becario.periodo !== "—" ? `Régimen ${becario.periodo}` : null,
+      becario.cantidad_materias && becario.cantidad_materias !== "—"
+        ? `Materias: ${becario.cantidad_materias}`
+        : null,
+    ].filter(Boolean);
     set_materias_declaradas_edit(
-      becario.periodo && becario.periodo !== "—"
-        ? `Régimen ${becario.periodo} · Horario institucional asignado`
+      detalles_academicos.length > 0
+        ? `${detalles_academicos.join(" · ")} · Horario institucional asignado`
         : "Horario institucional de prácticas preprofesionales"
     );
 

@@ -296,6 +296,13 @@ export function ControlRefrigerios() {
     cargarBecariosYSedes();
   }, []);
 
+  // Cálculo automático institucional sin entrada manual de montos ni raciones
+  const COSTO_OFICIAL_RACION_BS = 5.0;
+  const cantidad_raciones_automatica = lista_becarios.length > 0 ? lista_becarios.length : 23;
+  const costo_total_automatico = Number(
+    (cantidad_raciones_automatica * COSTO_OFICIAL_RACION_BS).toFixed(2)
+  );
+
   // Formulario nuevo refrigerio (Escuela de Líderes - Dupla del Viernes)
   const [fecha_defecto_refrigerio] = useState(() => obtenerHoyLaPaz());
   const [nueva_fecha, set_nueva_fecha] = useState(fecha_defecto_refrigerio);
@@ -306,9 +313,6 @@ export function ControlRefrigerios() {
   const [nuevo_encargado_2, set_nuevo_encargado_2] = useState(
     BECARIOS_OFICIALES[1] || "Alejandro Roberth Paredes Tarquino"
   );
-  const [nueva_cantidad, set_nueva_cantidad] = useState("23");
-  const [nuevo_costo_total, set_nuevo_costo_total] = useState("115.00");
-  const [nuevo_costo_unitario, set_nuevo_costo_unitario] = useState("5.00");
   const [nueva_sede, set_nueva_sede] = useState("Oficina Central El Alto");
   const [nuevo_bloque, set_nuevo_bloque] = useState("Bloque A (Administración)");
   const [nuevo_responsable_entrega, set_nuevo_responsable_entrega] = useState("Coordinación General BUMAND");
@@ -319,9 +323,6 @@ export function ControlRefrigerios() {
     set_nuevo_evento("Escuela de Líderes (Viernes Formativo)");
     set_nuevo_encargado_1(BECARIOS_OFICIALES[0] || "Adai Belen Huayta Cardozo");
     set_nuevo_encargado_2(BECARIOS_OFICIALES[1] || "Alejandro Roberth Paredes Tarquino");
-    set_nueva_cantidad("23");
-    set_nuevo_costo_total("115.00");
-    set_nuevo_costo_unitario("5.00");
     set_nueva_sede("Oficina Central El Alto");
     set_nuevo_bloque("Bloque A (Administración)");
     set_nuevo_responsable_entrega("Coordinación General BUMAND");
@@ -333,9 +334,6 @@ export function ControlRefrigerios() {
     nuevo_evento !== "Escuela de Líderes (Viernes Formativo)" ||
     nuevo_encargado_1 !== (BECARIOS_OFICIALES[0] || "Adai Belen Huayta Cardozo") ||
     nuevo_encargado_2 !== (BECARIOS_OFICIALES[1] || "Alejandro Roberth Paredes Tarquino") ||
-    nueva_cantidad !== "23" ||
-    nuevo_costo_total !== "115.00" ||
-    nuevo_costo_unitario !== "5.00" ||
     nueva_sede !== "Oficina Central El Alto" ||
     nuevo_bloque !== "Bloque A (Administración)" ||
     nuevo_responsable_entrega !== "Coordinación General BUMAND" ||
@@ -352,38 +350,13 @@ export function ControlRefrigerios() {
     );
   };
 
-  const manejarCambioCantidad = (val: string) => {
-    set_nueva_cantidad(val);
-    const cant = parseFloat(val) || 0;
-    const unitario = parseFloat(nuevo_costo_unitario) || 5.0;
-    set_nuevo_costo_total((cant * unitario).toFixed(2));
-  };
-
-  const manejarCambioCostoTotal = (val: string) => {
-    set_nuevo_costo_total(val);
-    const total = parseFloat(val) || 0;
-    const cant = parseFloat(nueva_cantidad) || 0;
-    if (cant > 0) {
-      set_nuevo_costo_unitario((total / cant).toFixed(2));
-    }
-  };
-
-  const manejarCambioCostoUnitario = (val: string) => {
-    set_nuevo_costo_unitario(val);
-    const unitario = parseFloat(val) || 0;
-    const cant = parseFloat(nueva_cantidad) || 0;
-    if (cant > 0) {
-      set_nuevo_costo_total((cant * unitario).toFixed(2));
-    }
-  };
-
   // Guardar nuevo registro de entrega de raciones de refrigerio
   const manejarGuardarRefrigerio = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const cant = parseInt(nueva_cantidad, 10) || 23;
-    const costo_t = parseFloat(nuevo_costo_total) || 115.0;
-    const precio_u = parseFloat(nuevo_costo_unitario) || 5.0;
+    const cant = cantidad_raciones_automatica;
+    const costo_t = costo_total_automatico;
+    const precio_u = COSTO_OFICIAL_RACION_BS;
     const evento_final = nuevo_evento.trim() || "Escuela de Líderes (Viernes Formativo)";
 
     try {
@@ -596,6 +569,8 @@ export function ControlRefrigerios() {
   // Métricas dinámicas desde base de datos
   const total_raciones = registros.reduce((acc, r) => acc + r.cantidad_raciones, 0);
   const costo_total_acumulado = registros.reduce((acc, r) => acc + r.costo_total_bs, 0);
+  const costo_promedio_por_racion =
+    total_raciones > 0 ? costo_total_acumulado / total_raciones : COSTO_OFICIAL_RACION_BS;
   const raciones_pendientes = registros.filter(
     (r) =>
       r.estado_reposicion === "pendiente" ||
@@ -645,7 +620,7 @@ export function ControlRefrigerios() {
                 ¡Eres el encargado del refrigerio de este viernes junto a {companero_dupla}!
               </h3>
               <p className="text-xs text-white/90 leading-relaxed">
-                El presupuesto institucional asignado es de <strong>Bs 5.50 a Bs 6.00 por ración</strong> (presupuesto estimado de <strong>Bs 125.00 a Bs 150.00</strong> para 23 raciones), con su respectiva <strong>devolución íntegra al 100%</strong>.
+                El presupuesto institucional oficial es de <strong>Bs 5.00 por ración</strong> (cálculo automático: <strong>{cantidad_raciones_automatica} raciones × Bs 5.00 = Bs {costo_total_automatico.toFixed(2)}</strong>), con su respectiva <strong>devolución íntegra al 100%</strong>.
               </p>
             </div>
 
@@ -740,10 +715,10 @@ export function ControlRefrigerios() {
                     <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
                       <span className="font-bold flex items-center gap-1 text-[#035683]">
                         <Coins className="w-3.5 h-3.5 text-[#FFB600]" />
-                        Presupuesto Oficial: Bs 5.00 por persona ({nueva_cantidad || 23} raciones × Bs 5.00 = Bs {((Number(nueva_cantidad) || 23) * 5).toFixed(2)})
+                        Presupuesto Oficial Automático: Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} por persona ({cantidad_raciones_automatica} raciones × Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} = Bs {costo_total_automatico.toFixed(2)})
                       </span>
                       <p className="text-[11px] text-slate-600">
-                        Tarifa institucional oficial de Bs 5.00 por persona. Al rendir el descargo, se procesará la devolución íntegra del 100%.
+                        Calculado automáticamente según la nómina de becarios sin requerir ingreso manual. Al rendir el descargo, se procesará la devolución íntegra del 100%.
                       </p>
                     </div>
 
@@ -816,42 +791,27 @@ export function ControlRefrigerios() {
                     </div>
                   </div>
 
-                  {/* Fila 3: Cantidad de Raciones, Costo Total y Costo Unitario */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="space-y-1">
-                      <Label className="text-xs font-semibold">Cantidad de Raciones</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        value={nueva_cantidad}
-                        onChange={(e) => manejarCambioCantidad(e.target.value)}
-                        required
-                        className="h-9 text-xs font-mono border-[#E5E7EB]"
-                      />
+                  {/* Fila 3: Resumen Automático Institucional (sin entradas manuales) */}
+                  <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#035683]">Cálculo Automático Institucional</span>
+                      <Badge variant="outline" className="text-[10px] border-[#00ABBD]/40 text-[#00808E] bg-[#00ABBD]/10 rounded-full">
+                        Automático · Sin entrada manual
+                      </Badge>
                     </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs font-semibold">Costo Total (Bs)</Label>
-                      <Input
-                        type="number"
-                        step="0.50"
-                        min={0}
-                        value={nuevo_costo_total}
-                        onChange={(e) => manejarCambioCostoTotal(e.target.value)}
-                        required
-                        className="h-9 text-xs font-mono border-[#E5E7EB] font-bold text-[#035683]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs font-semibold">Costo Unitario (Bs)</Label>
-                      <Input
-                        type="number"
-                        step="0.10"
-                        min={0}
-                        value={nuevo_costo_unitario}
-                        onChange={(e) => manejarCambioCostoUnitario(e.target.value)}
-                        required
-                        className="h-9 text-xs font-mono border-[#E5E7EB]"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                      <div className="p-2.5 rounded-lg bg-white border border-[#E5E7EB]">
+                        <span className="text-[11px] text-muted-foreground block">Cantidad de Raciones</span>
+                        <span className="font-mono font-bold text-[#035683] text-sm">{cantidad_raciones_automatica} becarios</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-[#E5E7EB]">
+                        <span className="text-[11px] text-muted-foreground block">Costo Unitario Oficial</span>
+                        <span className="font-mono font-bold text-[#035683] text-sm">Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-[#00ABBD]/40">
+                        <span className="text-[11px] text-muted-foreground block">Costo Total (Devolución 100%)</span>
+                        <span className="font-mono font-bold text-[#007BBE] text-sm">Bs {costo_total_automatico.toFixed(2)}</span>
+                      </div>
                     </div>
                   </div>
 
@@ -1007,7 +967,7 @@ export function ControlRefrigerios() {
           <div className="text-3xl font-bold font-display text-[#035683]">
             <ContadorRodilloAnimado valor={total_raciones} sufijo=" raciones" />
           </div>
-          <p className="text-[11px] text-emerald-600 font-medium">23 becarios beneficiarios por viernes</p>
+          <p className="text-[11px] text-emerald-600 font-medium">{cantidad_raciones_automatica} becarios activos por viernes</p>
         </TarjetaSpotlight>
 
         <TarjetaSpotlight
@@ -1020,7 +980,9 @@ export function ControlRefrigerios() {
           <div className="text-3xl font-bold font-display text-[#035683]">
             Bs <ContadorRodilloAnimado valor={Math.round(costo_total_acumulado)} />
           </div>
-          <p className="text-[11px] text-muted-foreground">Presupuesto: Bs 5.50 – 6.00 / ración</p>
+          <p className="text-[11px] text-muted-foreground">
+            Tarifa oficial: Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} / ración · Promedio calculado: Bs {costo_promedio_por_racion.toFixed(2)}
+          </p>
         </TarjetaSpotlight>
 
         <TarjetaSpotlight
