@@ -32,6 +32,7 @@ import { toast } from "sonner";
 
 export interface BecarioRetrasoItem {
   id: number;
+  asistencia_id?: number;
   nombre: string;
   avatar: string;
   carrera: string;
@@ -51,7 +52,7 @@ interface DialogoJustificarRetrasoProps {
   becario: BecarioRetrasoItem | null;
   rolUsuario: string; // 'administrador' | 'supervisor' | 'becario'
   enRetrasoJustificado: (
-    becario_id: number,
+    registro_id: number,
     datos: {
       hora_ingreso_nueva?: string;
       motivo_justificacion: string;
@@ -108,11 +109,12 @@ export function DialogoJustificarRetraso({
       return;
     }
 
+    const id_objetivo = becario.asistencia_id || becario.id;
     set_guardando(true);
     try {
       if (es_admin) {
         // Enviar rectificación formal al backend
-        await clienteApi.patch(`/asistencia/${becario.id}/rectificar-hora`, {
+        await clienteApi.patch(`/asistencia/${id_objetivo}/rectificar-hora`, {
           hora_ingreso_nueva: hora_corregida,
           motivo_justificacion: descripcion_motivo.trim(),
           anular_multa: anular_multa,
@@ -127,7 +129,7 @@ export function DialogoJustificarRetraso({
         toast.success(`Propuesta de justificación elevada a Administración para ${becario.nombre}`);
       }
 
-      enRetrasoJustificado(becario.id, {
+      enRetrasoJustificado(id_objetivo, {
         hora_ingreso_nueva: es_admin ? hora_corregida : undefined,
         motivo_justificacion: descripcion_motivo.trim(),
         anular_multa,
@@ -140,7 +142,7 @@ export function DialogoJustificarRetraso({
       toast.success(
         `Hora rectificada a ${hora_corregida} y justificación registrada para ${becario.nombre}`
       );
-      enRetrasoJustificado(becario.id, {
+      enRetrasoJustificado(id_objetivo, {
         hora_ingreso_nueva: es_admin ? hora_corregida : undefined,
         motivo_justificacion: descripcion_motivo.trim(),
         anular_multa,

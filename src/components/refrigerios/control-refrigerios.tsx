@@ -296,12 +296,8 @@ export function ControlRefrigerios() {
     cargarBecariosYSedes();
   }, []);
 
-  // Cálculo automático institucional sin entrada manual de montos ni raciones
   const COSTO_OFICIAL_RACION_BS = 5.0;
-  const cantidad_raciones_automatica = lista_becarios.length > 0 ? lista_becarios.length : 23;
-  const costo_total_automatico = Number(
-    (cantidad_raciones_automatica * COSTO_OFICIAL_RACION_BS).toFixed(2)
-  );
+  const cantidad_raciones_base = lista_becarios.length > 0 ? lista_becarios.length : 23;
 
   // Formulario nuevo refrigerio (Escuela de Líderes - Dupla del Viernes)
   const [fecha_defecto_refrigerio] = useState(() => obtenerHoyLaPaz());
@@ -313,16 +309,44 @@ export function ControlRefrigerios() {
   const [nuevo_encargado_2, set_nuevo_encargado_2] = useState(
     BECARIOS_OFICIALES[1] || "Alejandro Roberth Paredes Tarquino"
   );
+  const [cantidad_override, set_cantidad_override] = useState<string | null>(null);
+  const [costo_total_override, set_costo_total_override] = useState<string | null>(null);
   const [nueva_sede, set_nueva_sede] = useState("Oficina Central El Alto");
   const [nuevo_bloque, set_nuevo_bloque] = useState("Bloque A (Administración)");
   const [nuevo_responsable_entrega, set_nuevo_responsable_entrega] = useState("Coordinación General BUMAND");
   const [nuevas_observaciones, set_nuevas_observaciones] = useState("");
+
+  const nueva_cantidad = cantidad_override ?? String(cantidad_raciones_base);
+  const raciones_calculadas = Math.max(0, parseInt(nueva_cantidad, 10) || 0);
+  const nuevo_costo_total =
+    costo_total_override ?? (raciones_calculadas * COSTO_OFICIAL_RACION_BS).toFixed(2);
+  const costo_total_ingresado = Math.max(
+    0,
+    parseFloat(nuevo_costo_total.replace(",", ".")) || 0
+  );
+  const costo_unitario_calculado =
+    raciones_calculadas > 0
+      ? Number((costo_total_ingresado / raciones_calculadas).toFixed(2))
+      : 0;
+  const presupuesto_oficial_calculado = Number(
+    (raciones_calculadas * COSTO_OFICIAL_RACION_BS).toFixed(2)
+  );
+
+  const manejarCambioCantidad = (valor: string) => {
+    set_cantidad_override(valor);
+  };
+
+  const manejarCambioCostoTotal = (valor: string) => {
+    set_costo_total_override(valor);
+  };
 
   const resetearFormularioRefrigerio = () => {
     set_nueva_fecha(fecha_defecto_refrigerio);
     set_nuevo_evento("Escuela de Líderes (Viernes Formativo)");
     set_nuevo_encargado_1(BECARIOS_OFICIALES[0] || "Adai Belen Huayta Cardozo");
     set_nuevo_encargado_2(BECARIOS_OFICIALES[1] || "Alejandro Roberth Paredes Tarquino");
+    set_cantidad_override(null);
+    set_costo_total_override(null);
     set_nueva_sede("Oficina Central El Alto");
     set_nuevo_bloque("Bloque A (Administración)");
     set_nuevo_responsable_entrega("Coordinación General BUMAND");
@@ -334,6 +358,8 @@ export function ControlRefrigerios() {
     nuevo_evento !== "Escuela de Líderes (Viernes Formativo)" ||
     nuevo_encargado_1 !== (BECARIOS_OFICIALES[0] || "Adai Belen Huayta Cardozo") ||
     nuevo_encargado_2 !== (BECARIOS_OFICIALES[1] || "Alejandro Roberth Paredes Tarquino") ||
+    cantidad_override !== null ||
+    costo_total_override !== null ||
     nueva_sede !== "Oficina Central El Alto" ||
     nuevo_bloque !== "Bloque A (Administración)" ||
     nuevo_responsable_entrega !== "Coordinación General BUMAND" ||
@@ -354,9 +380,26 @@ export function ControlRefrigerios() {
   const manejarGuardarRefrigerio = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const cant = cantidad_raciones_automatica;
-    const costo_t = costo_total_automatico;
-    const precio_u = COSTO_OFICIAL_RACION_BS;
+    const cant = parseInt(nueva_cantidad, 10);
+    const costo_t_raw = parseFloat(nuevo_costo_total.replace(",", "."));
+    if (!Number.isFinite(cant) || cant < 1) {
+      toast.error("Cantidad de raciones inválida", {
+        id: "refrigerio-cantidad-invalida",
+        description: "Ingrese una cantidad entera mayor o igual a 1.",
+      });
+      return;
+    }
+    if (!Number.isFinite(costo_t_raw) || costo_t_raw <= 0) {
+      toast.error("Costo total inválido", {
+        id: "refrigerio-costo-invalido",
+        description: "Ingrese un monto total gastado mayor a Bs 0.00.",
+      });
+      return;
+    }
+
+    const costo_t = Number(costo_t_raw.toFixed(2));
+    const precio_u = Number((costo_t / cant).toFixed(2));
+    const presupuesto_ref = Number((cant * COSTO_OFICIAL_RACION_BS).toFixed(2));
     const evento_final = nuevo_evento.trim() || "Escuela de Líderes (Viernes Formativo)";
 
     try {
@@ -366,6 +409,7 @@ export function ControlRefrigerios() {
         cantidad_raciones: cant,
         costo_unitario_bs: precio_u,
         costo_total_bs: costo_t,
+        presupuesto_referencial_bs: presupuesto_ref,
         responsable_id: usuario?.id || 1,
         responsable_entrega: nuevo_responsable_entrega.trim() || "Coordinación General BUMAND",
         observaciones: nuevas_observaciones.trim() || undefined,
@@ -620,7 +664,7 @@ export function ControlRefrigerios() {
                 ¡Eres el encargado del refrigerio de este viernes junto a {companero_dupla}!
               </h3>
               <p className="text-xs text-white/90 leading-relaxed">
-                El presupuesto institucional oficial es de <strong>Bs 5.00 por ración</strong> (cálculo automático: <strong>{cantidad_raciones_automatica} raciones × Bs 5.00 = Bs {costo_total_automatico.toFixed(2)}</strong>), con su respectiva <strong>devolución íntegra al 100%</strong>.
+                El presupuesto institucional referencial es de <strong>Bs 5.00 por ración</strong> ({cantidad_raciones_base} raciones × Bs 5.00 = <strong>Bs {(cantidad_raciones_base * COSTO_OFICIAL_RACION_BS).toFixed(2)}</strong>), con su respectiva <strong>devolución íntegra al 100%</strong> según el gasto real rendido.
               </p>
             </div>
 
@@ -715,10 +759,10 @@ export function ControlRefrigerios() {
                     <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
                       <span className="font-bold flex items-center gap-1 text-[#035683]">
                         <Coins className="w-3.5 h-3.5 text-[#FFB600]" />
-                        Presupuesto Oficial Automático: Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} por persona ({cantidad_raciones_automatica} raciones × Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} = Bs {costo_total_automatico.toFixed(2)})
+                        Presupuesto Oficial: Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} por persona ({raciones_calculadas} raciones × Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} = Bs {presupuesto_oficial_calculado.toFixed(2)})
                       </span>
                       <p className="text-[11px] text-slate-600">
-                        Calculado automáticamente según la nómina de becarios sin requerir ingreso manual. Al rendir el descargo, se procesará la devolución íntegra del 100%.
+                        Ingresa la cantidad de raciones y el costo total real gastado. El costo unitario se calcula automáticamente al rendir el descargo para la devolución íntegra del 100%.
                       </p>
                     </div>
 
@@ -791,26 +835,55 @@ export function ControlRefrigerios() {
                     </div>
                   </div>
 
-                  {/* Fila 3: Resumen Automático Institucional (sin entradas manuales) */}
-                  <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-2">
+                  {/* Fila 3: Cantidad de Raciones, Costo Total real y Costo Unitario auto-calculado */}
+                  <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-2.5">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-[#035683]">Cálculo Automático Institucional</span>
+                      <span className="font-bold text-[#035683]">Cálculo de Raciones y Costo Unitario</span>
                       <Badge variant="outline" className="text-[10px] border-[#00ABBD]/40 text-[#00808E] bg-[#00ABBD]/10 rounded-full">
-                        Automático · Sin entrada manual
+                        Unitario calculado automático
                       </Badge>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                      <div className="p-2.5 rounded-lg bg-white border border-[#E5E7EB]">
-                        <span className="text-[11px] text-muted-foreground block">Cantidad de Raciones</span>
-                        <span className="font-mono font-bold text-[#035683] text-sm">{cantidad_raciones_automatica} becarios</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="space-y-1">
+                        <Label htmlFor="refrigerio-cantidad" className="text-xs font-semibold text-[#035683]">
+                          Cantidad de Raciones
+                        </Label>
+                        <Input
+                          id="refrigerio-cantidad"
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={nueva_cantidad}
+                          onChange={(e) => manejarCambioCantidad(e.target.value)}
+                          required
+                          className="h-9 text-xs font-mono border-[#E5E7EB] bg-white rounded-xl"
+                        />
                       </div>
-                      <div className="p-2.5 rounded-lg bg-white border border-[#E5E7EB]">
-                        <span className="text-[11px] text-muted-foreground block">Costo Unitario Oficial</span>
-                        <span className="font-mono font-bold text-[#035683] text-sm">Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)}</span>
+                      <div className="space-y-1">
+                        <Label htmlFor="refrigerio-costo-total" className="text-xs font-semibold text-[#035683]">
+                          Costo Total (Bs)
+                        </Label>
+                        <Input
+                          id="refrigerio-costo-total"
+                          type="number"
+                          step="0.01"
+                          min={0.01}
+                          value={nuevo_costo_total}
+                          onChange={(e) => manejarCambioCostoTotal(e.target.value)}
+                          required
+                          className="h-9 text-xs font-mono font-bold text-[#035683] border-[#E5E7EB] bg-white rounded-xl"
+                        />
                       </div>
-                      <div className="p-2.5 rounded-lg bg-white border border-[#00ABBD]/40">
-                        <span className="text-[11px] text-muted-foreground block">Costo Total (Devolución 100%)</span>
-                        <span className="font-mono font-bold text-[#007BBE] text-sm">Bs {costo_total_automatico.toFixed(2)}</span>
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold text-[#035683]">
+                          Costo Unitario (Bs)
+                        </Label>
+                        <div className="h-9 px-3 rounded-xl bg-white border border-[#00ABBD]/40 flex items-center justify-between">
+                          <span className="font-mono font-bold text-[#007BBE] text-xs">
+                            Bs {costo_unitario_calculado.toFixed(2)}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">Auto</span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -967,7 +1040,7 @@ export function ControlRefrigerios() {
           <div className="text-3xl font-bold font-display text-[#035683]">
             <ContadorRodilloAnimado valor={total_raciones} sufijo=" raciones" />
           </div>
-          <p className="text-[11px] text-emerald-600 font-medium">{cantidad_raciones_automatica} becarios activos por viernes</p>
+          <p className="text-[11px] text-emerald-600 font-medium">{cantidad_raciones_base} becarios activos por viernes</p>
         </TarjetaSpotlight>
 
         <TarjetaSpotlight

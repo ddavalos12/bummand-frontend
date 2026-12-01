@@ -422,6 +422,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
 
     if (!becario_encontrado?.id) {
       toast.error("Becario requerido", {
+        id: "asistencia-manual-becario",
         description: "Seleccione un becario válido para registrar la asistencia manual.",
       });
       return;
@@ -429,6 +430,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(manual_fecha)) {
       toast.error("Fecha inválida", {
+        id: "asistencia-manual-fecha",
         description: "Seleccione una fecha válida para registrar la asistencia.",
       });
       return;
@@ -436,6 +438,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
 
     if (!manual_hora_ingreso || !manual_hora_salida) {
       toast.error("Horarios requeridos", {
+        id: "asistencia-manual-horarios",
         description: "Ingrese tanto la hora de ingreso como la hora de salida.",
       });
       return;
@@ -449,6 +452,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
 
     if (horas_efectivas <= 0) {
       toast.error("Horas inválidas", {
+        id: "asistencia-manual-horas",
         description: "La hora de salida debe ser posterior a la hora de ingreso.",
       });
       return;

@@ -12,6 +12,7 @@ import { descargarPdfConResiliencia } from "@/lib/generador-pdf-cliente";
 import {
   formatearHorasDecimalAHhmmss,
   obtenerMesActualLaPaz,
+  obtenerPartesFechaLaPaz,
   obtenerRangoAnioActualLaPaz,
   obtenerRangoMesActualLaPaz,
   obtenerRangoSemestreActualLaPaz,
@@ -361,26 +362,23 @@ export function PanelControlVista() {
 
   // --- CÁLCULO DINÁMICO DE SEMANA PARA AUDITORÍA Y CORTE ---
   const info_semana = useMemo(() => {
-    const ahora = new Date();
-    const fecha_ref = new Date(ahora.getTime() + semana_offset * 7 * 24 * 3600 * 1000);
-    const dia_sem = fecha_ref.getDay();
+    const bo = obtenerPartesFechaLaPaz();
+    const fecha_ref = new Date(Date.UTC(bo.ano, bo.mes - 1, bo.dia + semana_offset * 7, 12, 0, 0));
+    const dia_sem = fecha_ref.getUTCDay();
     const dif_lun = dia_sem === 0 ? -6 : 1 - dia_sem;
-    const lunes = new Date(fecha_ref);
-    lunes.setDate(fecha_ref.getDate() + dif_lun);
-    const viernes = new Date(lunes);
-    viernes.setDate(lunes.getDate() + 4);
-    const domingo = new Date(lunes);
-    domingo.setDate(lunes.getDate() + 6);
+    const lunes = new Date(Date.UTC(fecha_ref.getUTCFullYear(), fecha_ref.getUTCMonth(), fecha_ref.getUTCDate() + dif_lun, 12, 0, 0));
+    const viernes = new Date(Date.UTC(lunes.getUTCFullYear(), lunes.getUTCMonth(), lunes.getUTCDate() + 4, 12, 0, 0));
+    const domingo = new Date(Date.UTC(lunes.getUTCFullYear(), lunes.getUTCMonth(), lunes.getUTCDate() + 6, 12, 0, 0));
 
     const inicio_iso = lunes.toISOString().split("T")[0];
     const fin_iso = domingo.toISOString().split("T")[0];
 
-    const inicio_anio = new Date(lunes.getFullYear(), 0, 1);
+    const inicio_anio = new Date(Date.UTC(lunes.getUTCFullYear(), 0, 1, 12, 0, 0));
     const dias = Math.floor((lunes.getTime() - inicio_anio.getTime()) / (24 * 3600 * 1000));
-    const num_semana = Math.ceil((dias + inicio_anio.getDay() + 1) / 7);
+    const num_semana = Math.ceil((dias + inicio_anio.getUTCDay() + 1) / 7);
 
     const meses = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
-    const etiqueta = `Semana ${num_semana} · ${lunes.getDate()} al ${viernes.getDate()} de ${meses[lunes.getMonth()]} ${lunes.getFullYear()}`;
+    const etiqueta = `Semana ${num_semana} · ${lunes.getUTCDate()} al ${viernes.getUTCDate()} de ${meses[lunes.getUTCMonth()]} ${lunes.getUTCFullYear()}`;
 
     return {
       num_semana,
@@ -451,7 +449,7 @@ export function PanelControlVista() {
 
   // Manejador de justificación y rectificación de retraso
   const manejarRetrasoJustificado = (
-    becario_id: number,
+    registro_id: number,
     datos: {
       hora_ingreso_nueva?: string;
       motivo_justificacion: string;
@@ -460,7 +458,7 @@ export function PanelControlVista() {
   ) => {
     set_lista_retrasos((prev) =>
       prev.map((b) =>
-        b.id === becario_id
+        (b.asistencia_id ? b.asistencia_id === registro_id : b.id === registro_id)
           ? {
               ...b,
               hora_real: datos.hora_ingreso_nueva || b.hora_real,
@@ -752,6 +750,7 @@ export function PanelControlVista() {
               : r.becario?.unidad || "Oficina Central");
           return {
             id: r.becario?.id || idx + 1,
+            asistencia_id: r.asistencia_id,
             nombre: r.becario?.nombre || `Becario #${idx + 1}`,
             avatar: construirInicialesAvatar(r.becario?.nombre),
             carrera: r.becario?.carrera || "No registrada",
@@ -1175,7 +1174,7 @@ export function PanelControlVista() {
             <Clock className="w-4 h-4 text-[#00ABBD]" />
             <span>Seguimiento Semanal</span>
             <span className="bg-amber-100 text-amber-800 text-[10px] px-2 py-0.5 rounded-md font-mono font-bold">
-              {lista_retrasos_para_rol.filter((r) => !r.justificado).length} retrasos
+              {becarios_retraso_filtrados.length} retrasos
             </span>
           </TabsTrigger>
           <TabsTrigger
@@ -1655,7 +1654,7 @@ export function PanelControlVista() {
                     <AlertTriangle className={`w-3.5 h-3.5 ${subpestaña_seguimiento === "retrasos" ? "text-amber-300" : "text-amber-500"}`} />
                     <span>Auditoría de Retrasos</span>
                     <span className="bg-amber-100 text-amber-800 text-[10px] px-1.5 py-0.2 rounded-md font-mono font-bold">
-                      {lista_retrasos_para_rol.filter((r) => !r.justificado).length}
+                      {becarios_retraso_filtrados.length}
                     </span>
                   </button>
 
@@ -1826,8 +1825,8 @@ export function PanelControlVista() {
                             </td>
                           </tr>
                         ) : (
-                          becarios_retraso_filtrados.map((b) => (
-                          <tr key={b.id} className="hover:bg-amber-50/30 transition-colors">
+                          becarios_retraso_filtrados.map((b, idx) => (
+                          <tr key={b.asistencia_id ?? `${b.id}-${b.fecha}-${idx}`} className="hover:bg-amber-50/30 transition-colors">
                             <td className="py-3 px-3">
                               <div className="flex items-center gap-2.5">
                                 <Avatar className="w-8 h-8 border border-[#E5E7EB]">

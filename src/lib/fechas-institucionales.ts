@@ -185,10 +185,15 @@ export function calcularSegundosEntreHoras(
 ): number {
   if (!hora_ingreso || !hora_salida) return 0;
   const parsearSegs = (h: string): number | null => {
-    const p = h.trim().split(":").map((x) => Number(x));
-    if (p.length < 2 || Number.isNaN(p[0]) || Number.isNaN(p[1])) return null;
-    const ss = Number.isNaN(p[2]) ? 0 : p[2];
-    return p[0] * 3600 + p[1] * 60 + ss;
+    const partes = h.trim().split(":");
+    if (partes.length < 2 || partes.length > 3) return null;
+    if (partes[0] === "" || partes[1] === "") return null;
+    const hh = Number(partes[0]);
+    const mm = Number(partes[1]);
+    const ss = partes[2] !== undefined && partes[2] !== "" ? Number(partes[2]) : 0;
+    if (Number.isNaN(hh) || Number.isNaN(mm) || Number.isNaN(ss)) return null;
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
+    return hh * 3600 + mm * 60 + ss;
   };
   const s_ini = parsearSegs(hora_ingreso);
   const s_fin = parsearSegs(hora_salida);
