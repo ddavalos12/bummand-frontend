@@ -69,7 +69,11 @@ export class ClienteApi {
         })
       );
       if (window.location.pathname !== "/inicio-sesion") {
-        window.location.href = "/inicio-sesion";
+        const ruta_actual = `${window.location.pathname}${window.location.search}`;
+        window.location.href =
+          ruta_actual && ruta_actual !== "/"
+            ? `/inicio-sesion?redirect=${encodeURIComponent(ruta_actual)}`
+            : "/inicio-sesion";
       }
     }
   }

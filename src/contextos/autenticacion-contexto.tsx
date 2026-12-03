@@ -24,9 +24,9 @@ export interface ContextoAutenticacionTipo {
   usuario: Usuario | null;
   token: string | null;
   cargando: boolean;
-  iniciarSesion: (nuevo_token: string, nuevo_usuario: Usuario) => void;
+  iniciarSesion: (nuevo_token: string, nuevo_usuario: Usuario, ruta_destino?: string) => void;
   actualizarUsuarioSesion: (datos_parciales: Partial<Usuario>) => void;
-  cerrarSesion: () => void;
+  cerrarSesion: (ruta_destino?: string) => void;
   renovarSesion: () => Promise<boolean>;
   estaAutenticado: boolean;
 }
@@ -54,7 +54,7 @@ export function ProveedorAutenticacion({ children }: { children: ReactNode }) {
   const [cargando, set_cargando] = useState<boolean>(true);
   const enrutador = useRouter();
 
-  const cerrarSesion = useCallback(() => {
+  const cerrarSesion = useCallback((ruta_destino?: string) => {
     set_token(null);
     set_usuario(null);
     if (typeof window !== "undefined") {
@@ -77,11 +77,15 @@ export function ProveedorAutenticacion({ children }: { children: ReactNode }) {
       }
       clienteApi.post("/autenticacion/cerrar-sesion", {}).catch(() => {});
     }
+    const destino_login =
+      ruta_destino && ruta_destino.startsWith("/")
+        ? `/inicio-sesion?redirect=${encodeURIComponent(ruta_destino)}`
+        : "/inicio-sesion";
     try {
-      enrutador.replace("/inicio-sesion");
+      enrutador.replace(destino_login);
     } catch {
       if (typeof window !== "undefined") {
-        window.location.href = "/inicio-sesion";
+        window.location.href = destino_login;
       }
     }
   }, [enrutador]);
@@ -166,14 +170,24 @@ export function ProveedorAutenticacion({ children }: { children: ReactNode }) {
         }
       } else {
         if (typeof window !== "undefined" && window.location.pathname !== "/inicio-sesion") {
-          enrutador.push("/inicio-sesion");
+          const ruta_actual = `${window.location.pathname}${window.location.search}`;
+          enrutador.push(
+            ruta_actual && ruta_actual !== "/"
+              ? `/inicio-sesion?redirect=${encodeURIComponent(ruta_actual)}`
+              : "/inicio-sesion"
+          );
         }
       }
     } catch {
       localStorage.removeItem("bumand_token");
       localStorage.removeItem("bumand_usuario");
       if (typeof window !== "undefined" && window.location.pathname !== "/inicio-sesion") {
-        enrutador.push("/inicio-sesion");
+        const ruta_actual = `${window.location.pathname}${window.location.search}`;
+        enrutador.push(
+          ruta_actual && ruta_actual !== "/"
+            ? `/inicio-sesion?redirect=${encodeURIComponent(ruta_actual)}`
+            : "/inicio-sesion"
+        );
       }
     } finally {
       set_cargando(false);
@@ -206,7 +220,7 @@ export function ProveedorAutenticacion({ children }: { children: ReactNode }) {
     };
   }, [token, renovarSesion]);
 
-  const iniciarSesion = (nuevo_token: string, nuevo_usuario: Usuario) => {
+  const iniciarSesion = (nuevo_token: string, nuevo_usuario: Usuario, ruta_destino?: string) => {
     let usuario_enriquecido: Usuario = { ...nuevo_usuario };
     if (typeof window !== "undefined") {
       limpiarCookieSesion();
@@ -242,7 +256,17 @@ export function ProveedorAutenticacion({ children }: { children: ReactNode }) {
     }
     set_token(nuevo_token);
     set_usuario(usuario_enriquecido);
-    enrutador.push("/");
+    const redirect_query =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("redirect")
+        : null;
+    const destino_final =
+      ruta_destino && ruta_destino.startsWith("/")
+        ? ruta_destino
+        : redirect_query && redirect_query.startsWith("/")
+        ? redirect_query
+        : "/";
+    enrutador.push(destino_final);
   };
 
   const actualizarUsuarioSesion = useCallback((datos_parciales: Partial<Usuario>) => {

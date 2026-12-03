@@ -5,7 +5,6 @@ import { usarAutenticacion, Usuario } from "@/contextos/autenticacion-contexto";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { useRouter } from "next/navigation";
 import { BotonConEstado, FondoOndasLiquidas } from "@/components/animaciones";
 import { AlertCircle, Eye, EyeOff } from "lucide-react";
 
@@ -16,7 +15,6 @@ export default function PaginaInicioSesion() {
   const [cargando, set_cargando] = useState(false);
   const [error_form, set_error_form] = useState("");
   const { iniciarSesion } = usarAutenticacion();
-  const enrutador = useRouter();
 
   const manejarInicioSesion = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,16 +234,15 @@ export default function PaginaInicioSesion() {
       }
 
       if (token_acceso && usuario_autenticado) {
-        iniciarSesion(token_acceso, usuario_autenticado);
         const redirect_param =
           typeof window !== "undefined"
             ? new URLSearchParams(window.location.search).get("redirect")
             : null;
-        if (redirect_param && redirect_param.startsWith("/")) {
-          enrutador.push(redirect_param);
-        } else {
-          enrutador.push("/");
-        }
+        iniciarSesion(
+          token_acceso,
+          usuario_autenticado,
+          redirect_param && redirect_param.startsWith("/") ? redirect_param : "/"
+        );
       }
     } catch (error_catch: any) {
       set_error_form(error_catch.message || "Error al iniciar sesión");

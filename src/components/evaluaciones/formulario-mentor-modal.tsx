@@ -21,19 +21,9 @@ import {
   CheckCircle,
   FileText,
   UserCheck,
-  Building,
-  Calendar,
-  Sparkles,
-  HelpCircle,
-  Clock,
   Award,
   ShieldCheck,
-  KeyRound,
   Lock,
-  Unlock,
-  Send,
-  RefreshCw,
-  AlertCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirmacionDialogo } from "@/hooks/useConfirmacionDialogo";
@@ -47,21 +37,27 @@ import {
 
 export interface EvaluacionInicialMentor {
   mentor_nombre?: string;
+  nombre_mentor?: string;
   unidad_agencia?: string;
   semestre_gestion?: string;
   fecha?: string;
-  calificaciones_1_18?: Record<number, number>;
+  calificaciones_1_18?: Record<number, number> | number[];
   respuestas_abiertas?: Record<number, string>;
   puntajes_abiertos?: Record<number, number>;
+  pregunta_19_apoyo?: string;
+  puntaje_19?: number;
+  pregunta_20_destacado?: string;
+  puntaje_20?: number;
+  pregunta_21_sugerencias?: string;
+  puntaje_21?: number;
   nota_final_20?: number;
   codigo_verificacion?: string;
   identidad_verificada?: boolean;
 }
 
-interface FormularioMentorModalProps {
-  abierto: boolean;
-  alCambiarAbierto: (abierto: boolean) => void;
+interface FormularioMentorBaseProps {
   becario_id?: number;
+  periodo_id?: number;
   nombre_becario?: string;
   unidad_agencia_inicial?: string;
   evaluacion_inicial?: EvaluacionInicialMentor;
@@ -71,6 +67,15 @@ interface FormularioMentorModalProps {
   estado_actual?: "pendiente" | "evaluado" | "aprobado";
   alGuardarExito?: (puntaje_20: number) => void;
   alAprobar?: () => void;
+  alCambiarAbierto?: (abierto: boolean) => void;
+  abierto?: boolean;
+  modo_pagina?: boolean;
+  alIrAlPanel?: () => void;
+}
+
+interface FormularioMentorModalProps extends Omit<FormularioMentorBaseProps, "modo_pagina"> {
+  abierto: boolean;
+  alCambiarAbierto: (abierto: boolean) => void;
 }
 
 const CALIFICACIONES_DEFAULT_18: Record<number, number> = {
@@ -106,10 +111,34 @@ const PUNTAJES_ABIERTOS_DEFAULT: Record<number, number> = {
   21: 3.34,
 };
 
-export function FormularioMentorModal({
-  abierto,
-  alCambiarAbierto,
+function normalizarCalificaciones18(
+  crudo?: Record<number, number> | number[]
+): Record<number, number> {
+  if (!crudo) return CALIFICACIONES_DEFAULT_18;
+  if (Array.isArray(crudo)) {
+    const mapa: Record<number, number> = { ...CALIFICACIONES_DEFAULT_18 };
+    crudo.forEach((val, idx) => {
+      const num = Number(val);
+      if (!Number.isNaN(num) && idx < 18) {
+        mapa[idx + 1] = num;
+      }
+    });
+    return mapa;
+  }
+  const mapa: Record<number, number> = { ...CALIFICACIONES_DEFAULT_18 };
+  for (const [clave, valor] of Object.entries(crudo)) {
+    const idx = Number(clave);
+    const num = Number(valor);
+    if (!Number.isNaN(idx) && !Number.isNaN(num)) {
+      mapa[idx] = num;
+    }
+  }
+  return mapa;
+}
+
+export function FormularioMentorContenido({
   becario_id = 1,
+  periodo_id = 2,
   nombre_becario = "Becario",
   unidad_agencia_inicial = "Oficina Central Diaconía IFD - El Alto",
   evaluacion_inicial,
@@ -119,7 +148,11 @@ export function FormularioMentorModal({
   estado_actual = "pendiente",
   alGuardarExito,
   alAprobar,
-}: FormularioMentorModalProps) {
+  alCambiarAbierto,
+  abierto = true,
+  modo_pagina = false,
+  alIrAlPanel,
+}: FormularioMentorBaseProps) {
   const { usuario } = usarAutenticacion();
   const [mentor_nombre, set_mentor_nombre] = useState<string>(usuario?.nombre || "");
   const [unidad_agencia, set_unidad_agencia] = useState<string>(unidad_agencia_inicial);
@@ -142,13 +175,8 @@ export function FormularioMentorModal({
     PUNTAJES_ABIERTOS_DEFAULT
   );
 
-  // Validación de Identidad por Código de 6 Dígitos (OTP)
   const [codigo_verificacion, set_codigo_verificacion] = useState<string>("");
-  const [codigo_esperado, set_codigo_esperado] = useState<string>("");
-  const [codigo_solicitado, set_codigo_solicitado] = useState<boolean>(false);
   const [identidad_verificada, set_identidad_verificada] = useState<boolean>(false);
-  const [solicitando_codigo, set_solicitando_codigo] = useState<boolean>(false);
-  const [verificando_codigo, set_verificando_codigo] = useState<boolean>(false);
 
   const [guardando, set_guardando] = useState<boolean>(false);
   const [qr_visible, set_qr_visible] = useState<boolean>(false);
@@ -159,28 +187,57 @@ export function FormularioMentorModal({
     DialogoConfirmacionInstitucional,
   } = useConfirmacionDialogo();
 
-  // Carga reactiva de datos si se abre para edición
+  // Carga reactiva de datos si se abre para edición o en página directa
   useEffect(() => {
     if (abierto) {
+      const rol_normalizado = (usuario?.rol || "").toLowerCase().trim();
       const sesion_mentor_autorizada =
-        usuario?.rol === "supervisor" || usuario?.rol === "administrador";
+        rol_normalizado === "supervisor" ||
+        rol_normalizado === "mentor" ||
+        rol_normalizado === "administrador";
 
       if (evaluacion_inicial) {
-        set_mentor_nombre(evaluacion_inicial.mentor_nombre || usuario?.nombre || "");
+        set_mentor_nombre(
+          evaluacion_inicial.nombre_mentor ||
+            evaluacion_inicial.mentor_nombre ||
+            usuario?.nombre ||
+            ""
+        );
         if (evaluacion_inicial.unidad_agencia) set_unidad_agencia(evaluacion_inicial.unidad_agencia);
         if (evaluacion_inicial.semestre_gestion) set_semestre_gestion(evaluacion_inicial.semestre_gestion);
         if (evaluacion_inicial.fecha) set_fecha_evaluacion(evaluacion_inicial.fecha);
-        if (evaluacion_inicial.calificaciones_1_18) set_calificaciones_18(evaluacion_inicial.calificaciones_1_18);
-        if (evaluacion_inicial.respuestas_abiertas) set_respuestas_abiertas(evaluacion_inicial.respuestas_abiertas);
-        if (evaluacion_inicial.puntajes_abiertos) set_puntajes_abiertos(evaluacion_inicial.puntajes_abiertos);
+        if (evaluacion_inicial.calificaciones_1_18) {
+          set_calificaciones_18(normalizarCalificaciones18(evaluacion_inicial.calificaciones_1_18));
+        }
+        set_respuestas_abiertas({
+          19: evaluacion_inicial.respuestas_abiertas?.[19] ?? evaluacion_inicial.pregunta_19_apoyo ?? "",
+          20: evaluacion_inicial.respuestas_abiertas?.[20] ?? evaluacion_inicial.pregunta_20_destacado ?? "",
+          21: evaluacion_inicial.respuestas_abiertas?.[21] ?? evaluacion_inicial.pregunta_21_sugerencias ?? "",
+        });
+        set_puntajes_abiertos({
+          19:
+            evaluacion_inicial.puntajes_abiertos?.[19] ??
+            (evaluacion_inicial.puntaje_19 !== undefined
+              ? Number(evaluacion_inicial.puntaje_19)
+              : PUNTAJES_ABIERTOS_DEFAULT[19]),
+          20:
+            evaluacion_inicial.puntajes_abiertos?.[20] ??
+            (evaluacion_inicial.puntaje_20 !== undefined
+              ? Number(evaluacion_inicial.puntaje_20)
+              : PUNTAJES_ABIERTOS_DEFAULT[20]),
+          21:
+            evaluacion_inicial.puntajes_abiertos?.[21] ??
+            (evaluacion_inicial.puntaje_21 !== undefined
+              ? Number(evaluacion_inicial.puntaje_21)
+              : PUNTAJES_ABIERTOS_DEFAULT[21]),
+        });
         if (evaluacion_inicial.codigo_verificacion) {
           set_codigo_verificacion(evaluacion_inicial.codigo_verificacion);
-          set_codigo_esperado(evaluacion_inicial.codigo_verificacion);
           set_identidad_verificada(true);
-          set_codigo_solicitado(true);
         } else {
-          set_identidad_verificada(sesion_mentor_autorizada);
-          set_codigo_solicitado(sesion_mentor_autorizada);
+          set_identidad_verificada(
+            Boolean(evaluacion_inicial.identidad_verificada) || sesion_mentor_autorizada
+          );
           set_codigo_verificacion("");
         }
       } else {
@@ -190,14 +247,12 @@ export function FormularioMentorModal({
         set_respuestas_abiertas(RESPUESTAS_ABIERTAS_DEFAULT);
         set_puntajes_abiertos(PUNTAJES_ABIERTOS_DEFAULT);
         set_identidad_verificada(sesion_mentor_autorizada);
-        set_codigo_solicitado(sesion_mentor_autorizada);
         set_codigo_verificacion("");
       }
       set_hay_modificaciones(false);
     }
   }, [abierto, evaluacion_inicial, unidad_agencia_inicial, usuario]);
 
-  // Manejador para escala 1-10
   const asignarNotaPregunta = (numero: number, valor: number) => {
     set_hay_modificaciones(true);
     set_calificaciones_18((prev) => ({
@@ -206,7 +261,6 @@ export function FormularioMentorModal({
     }));
   };
 
-  // Cálculos matemáticos oficiales
   const suma_18 = Object.values(calificaciones_18).reduce((a, b) => a + b, 0);
   const promedio_18_sobre_10 = Number((suma_18 / 18).toFixed(2));
 
@@ -222,75 +276,9 @@ export function FormularioMentorModal({
     Math.min(promedio_18_sobre_10 + suma_abiertas_sobre_10, 20).toFixed(1)
   );
 
-  const solicitarCodigoValidacion = async () => {
-    set_solicitando_codigo(true);
-    try {
-      const respuesta = await clienteApi.post<{ codigo?: string; mensaje?: string }>(
-        "/api/evaluaciones/tutor/solicitar-codigo",
-        {
-          becario_id,
-          tutor_nombre: mentor_nombre,
-          modalidad: modalidad_llenado,
-        }
-      );
-      if (!respuesta || !respuesta.codigo) {
-        toast.error("El servidor no devolvió un código de validación válido.");
-        return;
-      }
-      const codigo_oficial = String(respuesta.codigo);
-
-      set_codigo_esperado(codigo_oficial);
-      set_codigo_solicitado(true);
-      set_identidad_verificada(false);
-
-      toast.info(`Código de Validación Emitido: ${codigo_oficial}`, {
-        description: `Código OTP de 6 dígitos generado para ${mentor_nombre}. Ingréselo en el casillero para verificar su identidad.`,
-        duration: 8000,
-      });
-    } catch (_error) {
-      toast.error("No se pudo emitir el código de validación. Intente nuevamente.");
-    } finally {
-      set_solicitando_codigo(false);
-    }
-  };
-
-  const verificarCodigoValidacion = async () => {
-    if (codigo_verificacion.trim().length !== 6) {
-      toast.warning("El código de validación debe tener exactamente 6 dígitos numéricos.");
-      return;
-    }
-
-    set_verificando_codigo(true);
-    try {
-      const respuesta = await clienteApi.post<{ valido?: boolean; verificado?: boolean }>(
-        "/api/evaluaciones/tutor/verificar-codigo",
-        {
-          becario_id,
-          codigo: codigo_verificacion.trim(),
-        }
-      );
-      const valido = Boolean(respuesta && (respuesta.valido === true || respuesta.verificado === true));
-
-      if (valido) {
-        set_identidad_verificada(true);
-        toast.success("¡Identidad de Mentor Verificada!", {
-          description: "Autorización concedida para asentar la evaluación oficial en el sistema.",
-        });
-      } else {
-        toast.error("Código de validación incorrecto.", {
-          description: "El código ingresado no coincide con el emitido institucionalmente.",
-        });
-      }
-    } catch {
-      toast.error("No se pudo verificar el código con el servidor.");
-    } finally {
-      set_verificando_codigo(false);
-    }
-  };
-
   const intentarCerrarModal = () => {
-    if (solo_lectura) {
-      alCambiarAbierto(false);
+    if (solo_lectura || !alCambiarAbierto) {
+      alCambiarAbierto?.(false);
       return;
     }
     confirmarCierreSinCompletar(
@@ -305,7 +293,7 @@ export function FormularioMentorModal({
   const manejarGuardarEvaluacionMentor = async () => {
     if (!identidad_verificada) {
       toast.error("Validación de Identidad Obligatoria", {
-        description: "Debe solicitar y verificar su código de 6 dígitos antes de asentar o editar la evaluación.",
+        description: "Debe iniciar sesión con su cuenta de Mentor/Supervisor antes de asentar la evaluación.",
       });
       return;
     }
@@ -314,20 +302,21 @@ export function FormularioMentorModal({
     try {
       await clienteApi.post("/api/evaluaciones/receptor/mentor-qr", {
         becario_id,
-        periodo_id: 2,
-        mentor_nombre: mentor_nombre.trim() || usuario?.nombre || "Mentor Diaconía",
+        periodo_id,
+        nombre_mentor: mentor_nombre.trim() || usuario?.nombre || "Mentor Diaconía",
         unidad_agencia,
         semestre_gestion,
         fecha: fecha_evaluacion,
         calificaciones_1_18: calificaciones_18,
-        promedio_bloque_1: promedio_18_sobre_10,
-        respuestas_abiertas,
-        puntajes_abiertos,
-        total_bloque_2: suma_abiertas_sobre_10,
-        nota_final_20: nota_final_sobre_20,
+        pregunta_19_apoyo: respuestas_abiertas[19] || "",
+        puntaje_19: Number((puntajes_abiertos[19] ?? 0).toFixed(2)),
+        pregunta_20_destacado: respuestas_abiertas[20] || "",
+        puntaje_20: Number((puntajes_abiertos[20] ?? 0).toFixed(2)),
+        pregunta_21_sugerencias: respuestas_abiertas[21] || "",
+        puntaje_21: Number((puntajes_abiertos[21] ?? 0).toFixed(2)),
         modalidad_llenado: "perfil_supervisor",
-        codigo_verificacion: codigo_verificacion.trim() || undefined,
-        ...(token_qr ? { token: token_qr, token_qr } : {}),
+        ...(codigo_verificacion.trim() ? { codigo_verificacion: codigo_verificacion.trim() } : {}),
+        ...(token_qr ? { token: token_qr } : {}),
       });
 
       toast.success("Evaluación de Mentor asentada exitosamente", {
@@ -338,89 +327,103 @@ export function FormularioMentorModal({
       if (alGuardarExito) {
         alGuardarExito(nota_final_sobre_20);
       }
-      alCambiarAbierto(false);
-    } catch (error: any) {
-      toast.error(error?.mensaje || error?.message || "Error al asentar la evaluación del mentor.");
+      if (!modo_pagina && alCambiarAbierto) {
+        alCambiarAbierto(false);
+      }
+    } catch (error: unknown) {
+      const err_obj =
+        error && typeof error === "object"
+          ? (error as { mensaje?: string; message?: string })
+          : null;
+      toast.error(err_obj?.mensaje || err_obj?.message || "Error al asentar la evaluación del mentor.");
     } finally {
       set_guardando(false);
     }
   };
 
-  return (
-    <Dialog
-      open={abierto}
-      onOpenChange={(ab) => {
-        if (!ab) intentarCerrarModal();
-        else alCambiarAbierto(true);
-      }}
-    >
-      <DialogContent
-        showCloseButton={false}
-        className="sm:max-w-4xl max-h-[92vh] flex flex-col p-0 overflow-hidden rounded-2xl bg-white border border-[#E5E7EB] shadow-2xl"
-      >
-        {/* Cabecera del Formulario Oficial */}
-        <DialogHeader className="p-5 pb-3 border-b border-[#E5E7EB] bg-[#F8F9FA] shrink-0">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#035683]/10 text-[#035683] flex items-center justify-center">
-                <UserCheck className="w-5 h-5 text-[#00ABBD]" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-[#00ABBD] font-bold block">
-                    Módulo 03 · Evaluación del Becario por el Mentor
-                  </span>
-                  <Badge
-                    variant="outline"
-                    className="border-[#035683]/30 text-[#035683] text-[9px] font-semibold"
-                  >
-                    {solo_lectura
-                      ? estado_actual === "aprobado"
-                        ? "Aprobado por Administración"
-                        : "Revisión de Administración"
-                      : modalidad_llenado === "perfil_supervisor"
-                      ? "Perfil Web Mentor"
-                      : "Móvil Estudiante"}
-                  </Badge>
-                </div>
-                <DialogTitle className="font-display text-lg font-bold text-[#035683]">
-                  {solo_lectura
-                    ? estado_actual === "aprobado"
-                      ? "Evaluación de Mentor Aprobada (Módulo 3)"
-                      : "Revisar y Convalidar Evaluación de Mentor (Módulo 3)"
-                    : evaluacion_inicial
-                    ? "Editar Evaluación de Desempeño Diaconal (Módulo 3)"
-                    : "Llenar Evaluación de Desempeño Diaconal (Módulo 3)"}
-                </DialogTitle>
-                <DialogDescription className="text-xs text-muted-foreground">
-                  {solo_lectura
-                    ? "Solo el supervisor edita la rúbrica diaconal y solo el administrador aprueba la calificación institucional definitiva."
-                    : "Programa BUMAND · 18 Preguntas Escala 1-10 + 3 Preguntas Abiertas · Calificación Definitiva /20 Pts"}
-                </DialogDescription>
-              </div>
-            </div>
+  const titulo_cabecera = solo_lectura
+    ? estado_actual === "aprobado"
+      ? "Evaluación de Mentor Aprobada (Módulo 3)"
+      : modo_pagina
+      ? "Evaluación de Mentor Registrada (Módulo 3)"
+      : "Revisar y Convalidar Evaluación de Mentor (Módulo 3)"
+    : evaluacion_inicial
+    ? "Editar Evaluación de Desempeño Diaconal (Módulo 3)"
+    : "Evaluación de Desempeño Diaconal (Módulo 3)";
 
-            <div className="flex items-center gap-2">
-              {!solo_lectura && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => set_qr_visible(!qr_visible)}
-                  className="h-8 px-2.5 border-[#00ABBD] text-[#035683] rounded-lg text-xs font-bold flex items-center gap-1.5"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  {qr_visible ? "Ocultar QR" : "Ver Código QR"}
-                </Button>
-              )}
-              <Badge className="bg-[#035683] text-white font-mono text-xs font-bold px-3 py-1">
-                NOTA FINAL: {nota_final_sobre_20} / 20 PUNTOS
-              </Badge>
-            </div>
+  const descripcion_cabecera = solo_lectura
+    ? modo_pagina
+      ? "La evaluación del becario ya fue registrada en el periodo vigente."
+      : "Solo el supervisor edita la rúbrica diaconal y solo el administrador aprueba la calificación institucional definitiva."
+    : "Programa BUMAND · 18 Preguntas Escala 1-10 + 3 Preguntas Abiertas · Calificación Definitiva /20 Pts";
+
+  const contenido_cabecera = (
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex items-center gap-3">
+        <div className="w-10 h-10 rounded-xl bg-[#035683]/10 text-[#035683] flex items-center justify-center shrink-0">
+          <UserCheck className="w-5 h-5 text-[#00ABBD]" />
+        </div>
+        <div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-[#00ABBD] font-bold block">
+              Módulo 03 · Evaluación del Becario por el Mentor
+            </span>
+            <Badge
+              variant="outline"
+              className="border-[#035683]/30 text-[#035683] text-[9px] font-semibold"
+            >
+              {solo_lectura
+                ? estado_actual === "aprobado"
+                  ? "Aprobado por Administración"
+                  : modo_pagina
+                  ? "Evaluación Registrada"
+                  : "Revisión de Administración"
+                : modalidad_llenado === "perfil_supervisor"
+                ? "Perfil Web Mentor"
+                : "Móvil Estudiante"}
+            </Badge>
           </div>
-        </DialogHeader>
+          {modo_pagina ? (
+            <>
+              <h2 className="font-display text-lg font-bold text-[#035683]">
+                {titulo_cabecera}
+              </h2>
+              <p className="text-xs text-muted-foreground">{descripcion_cabecera}</p>
+            </>
+          ) : (
+            <>
+              <DialogTitle className="font-display text-lg font-bold text-[#035683]">
+                {titulo_cabecera}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                {descripcion_cabecera}
+              </DialogDescription>
+            </>
+          )}
+        </div>
+      </div>
 
-        {/* Cuerpo del Formulario */}
-        <DialogBody className="p-6 space-y-6 flex-1 overflow-y-auto">
+      <div className="flex items-center gap-2 flex-wrap">
+        {!solo_lectura && !modo_pagina && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => set_qr_visible(!qr_visible)}
+            className="h-8 px-2.5 border-[#00ABBD] text-[#035683] rounded-lg text-xs font-bold flex items-center gap-1.5"
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            {qr_visible ? "Ocultar QR" : "Ver Código QR"}
+          </Button>
+        )}
+        <Badge className="bg-[#035683] text-white font-mono text-xs font-bold px-3 py-1">
+          NOTA FINAL: {nota_final_sobre_20} / 20 PUNTOS
+        </Badge>
+      </div>
+    </div>
+  );
+
+  const contenido_cuerpo = (
+    <>
           {/* Banner de Auditoría y Aprobación Institucional */}
           {solo_lectura && (
             estado_actual === "aprobado" ? (
@@ -434,6 +437,21 @@ export function FormularioMentorModal({
                 </div>
                 <Badge className="bg-emerald-600 text-white font-mono text-[10px] font-bold shrink-0">
                   CERRADA
+                </Badge>
+              </div>
+            ) : modo_pagina && !alAprobar ? (
+              <div className="p-3.5 bg-sky-50 border border-[#00ABBD]/40 rounded-2xl flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle className="w-5 h-5 text-[#035683] shrink-0" />
+                  <div>
+                    <p className="text-xs font-bold text-[#035683]">Evaluación del Mentor Registrada</p>
+                    <p className="text-[11px] text-slate-600">
+                      Esta evaluación ya fue enviada en el periodo vigente. Puedes revisar las respuestas y la calificación otorgada.
+                    </p>
+                  </div>
+                </div>
+                <Badge className="bg-[#035683] text-white font-mono text-[10px] font-bold shrink-0">
+                  ENVIADA
                 </Badge>
               </div>
             ) : (
@@ -452,7 +470,7 @@ export function FormularioMentorModal({
                     type="button"
                     onClick={() => {
                       alAprobar();
-                      alCambiarAbierto(false);
+                      alCambiarAbierto?.(false);
                     }}
                     className="h-8 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
                   >
@@ -481,8 +499,8 @@ export function FormularioMentorModal({
                 </p>
                 <p className="font-mono text-[11px] text-muted-foreground break-all">
                   {typeof window !== "undefined"
-                    ? `${window.location.origin}/evaluar-mentor?becario_id=${becario_id}`
-                    : `https://bummand-frontend.vercel.app/evaluar-mentor?becario_id=${becario_id}`}
+                    ? `${window.location.origin}/evaluar-mentor?becario_id=${becario_id}${token_qr ? `&token=${encodeURIComponent(token_qr)}` : ""}`
+                    : `https://bummand-frontend.vercel.app/evaluar-mentor?becario_id=${becario_id}${token_qr ? `&token=${encodeURIComponent(token_qr)}` : ""}`}
                 </p>
               </div>
             </div>
@@ -650,14 +668,14 @@ export function FormularioMentorModal({
                     </div>
 
                     {/* Selector interactivo de 1 a 10 */}
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="grid grid-cols-5 sm:flex sm:items-center gap-1.5 sm:gap-1 shrink-0">
                       {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
                         <button
                           key={num}
                           type="button"
                           disabled={solo_lectura}
                           onClick={() => !solo_lectura && asignarNotaPregunta(pm.numero, num)}
-                          className={`w-7 h-7 rounded-lg text-xs font-mono font-bold transition-all ${
+                          className={`w-8 h-8 sm:w-7 sm:h-7 rounded-lg text-xs font-mono font-bold transition-all ${
                             calif === num
                               ? "bg-[#035683] text-white shadow-xs scale-105"
                               : solo_lectura
@@ -778,82 +796,154 @@ export function FormularioMentorModal({
               </span>
             </div>
           </div>
+    </>
+  );
+
+  const contenido_pie = solo_lectura ? (
+    <>
+      <span className="text-[11px] text-muted-foreground italic">
+        {estado_actual === "aprobado"
+          ? "Evaluación convalidada y consolidada en el kárdex institucional."
+          : modo_pagina
+          ? "Evaluación asentada en el periodo vigente."
+          : "Solo el supervisor edita la rúbrica; como administrador valide y apruebe."}
+      </span>
+      <div className="flex items-center gap-2">
+        {modo_pagina && alIrAlPanel ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={alIrAlPanel}
+            className="text-xs border-[#E5E7EB] rounded-xl cursor-pointer"
+          >
+            Ir al Panel
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={intentarCerrarModal}
+            className="text-xs border-[#E5E7EB] rounded-xl cursor-pointer"
+          >
+            Cerrar
+          </Button>
+        )}
+        {estado_actual === "aprobado" ? (
+          <BotonesAccionEvaluacion
+            tamano="md"
+            mostrar_revisar={false}
+            estado="completado"
+            texto_completado="Aprobado"
+            titulo_completado="Evaluación aprobada y consolidada en el kárdex"
+          />
+        ) : (
+          estado_actual === "evaluado" &&
+          alAprobar && (
+            <BotonesAccionEvaluacion
+              tamano="md"
+              mostrar_revisar={false}
+              estado="pendiente"
+              texto_pendiente="Aprobar Evaluación"
+              titulo_pendiente="Aprobar y convalidar evaluación de mentoría (Módulo 3)"
+              alEjecutarPendiente={() => {
+                alAprobar();
+                alCambiarAbierto?.(false);
+              }}
+            />
+          )
+        )}
+      </div>
+    </>
+  ) : (
+    <>
+      {modo_pagina && alIrAlPanel ? (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() =>
+            confirmarCierreSinCompletar(
+              hay_modificaciones,
+              alIrAlPanel,
+              "Evaluación del Mentor"
+            )
+          }
+          className="text-xs border-[#E5E7EB] rounded-full cursor-pointer"
+        >
+          Ir al Panel
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={intentarCerrarModal}
+          className="text-xs border-[#E5E7EB] rounded-full cursor-pointer"
+        >
+          Cancelar
+        </Button>
+      )}
+      <BotonesAccionEvaluacion
+        tamano="md"
+        mostrar_revisar={false}
+        estado={estado_actual === "evaluado" && !hay_modificaciones ? "completado" : "pendiente"}
+        texto_pendiente={guardando ? "Guardando..." : "Asentar Calificación"}
+        titulo_pendiente="Registrar calificación del mentor sobre 20 puntos"
+        icono_pendiente="check"
+        alEjecutarPendiente={manejarGuardarEvaluacionMentor}
+        texto_completado={guardando ? "Actualizando..." : "Evaluado (Actualizar)"}
+        titulo_completado="Evaluación asentada — clic para guardar modificaciones"
+        alHacerClicCompletado={manejarGuardarEvaluacionMentor}
+        cargando={guardando}
+      />
+    </>
+  );
+
+  if (modo_pagina) {
+    return (
+      <div className="w-full max-w-4xl mx-auto flex flex-col rounded-2xl bg-white border border-[#E5E7EB] shadow-xl overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-[#E5E7EB] bg-[#F8F9FA]">
+          {contenido_cabecera}
+        </div>
+        <div className="p-4 sm:p-6 space-y-6">
+          {contenido_cuerpo}
+        </div>
+        <div className="p-4 px-5 border-t border-[#E5E7EB] bg-[#F8F9FA] flex flex-col sm:flex-row items-center justify-between gap-2 sticky bottom-0 z-10">
+          {contenido_pie}
+        </div>
+        {DialogoConfirmacionInstitucional}
+      </div>
+    );
+  }
+
+  return (
+    <Dialog
+      open={abierto}
+      onOpenChange={(ab) => {
+        if (!ab) intentarCerrarModal();
+        else alCambiarAbierto?.(true);
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="sm:max-w-4xl max-h-[92vh] flex flex-col p-0 overflow-hidden rounded-2xl bg-white border border-[#E5E7EB] shadow-2xl"
+      >
+        <DialogHeader className="p-5 pb-3 border-b border-[#E5E7EB] bg-[#F8F9FA] shrink-0">
+          {contenido_cabecera}
+        </DialogHeader>
+
+        <DialogBody className="p-6 space-y-6 flex-1 overflow-y-auto">
+          {contenido_cuerpo}
         </DialogBody>
 
-        {/* Pie del Formulario */}
         <DialogFooter className="p-4 border-t border-[#E5E7EB] bg-[#F8F9FA] flex flex-col sm:flex-row items-center justify-between gap-2 shrink-0">
-          {solo_lectura ? (
-            <>
-              <span className="text-[11px] text-muted-foreground italic">
-                {estado_actual === "aprobado"
-                  ? "Evaluación convalidada y consolidada en el kárdex institucional."
-                  : "Solo el supervisor edita la rúbrica; como administrador valide y apruebe."}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={intentarCerrarModal}
-                  className="text-xs border-[#E5E7EB] rounded-xl"
-                >
-                  Cerrar
-                </Button>
-                {estado_actual === "aprobado" ? (
-                  <BotonesAccionEvaluacion
-                    tamano="md"
-                    mostrar_revisar={false}
-                    estado="completado"
-                    texto_completado="Aprobado"
-                    titulo_completado="Evaluación aprobada y consolidada en el kárdex"
-                  />
-                ) : (
-                  estado_actual === "evaluado" &&
-                  alAprobar && (
-                    <BotonesAccionEvaluacion
-                      tamano="md"
-                      mostrar_revisar={false}
-                      estado="pendiente"
-                      texto_pendiente="Aprobar Evaluación"
-                      titulo_pendiente="Aprobar y convalidar evaluación de mentoría (Módulo 3)"
-                      alEjecutarPendiente={() => {
-                        alAprobar();
-                        alCambiarAbierto(false);
-                      }}
-                    />
-                  )
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={intentarCerrarModal}
-                className="text-xs border-[#E5E7EB] rounded-full"
-              >
-                Cancelar
-              </Button>
-              <BotonesAccionEvaluacion
-                tamano="md"
-                mostrar_revisar={false}
-                estado={estado_actual === "evaluado" && !hay_modificaciones ? "completado" : "pendiente"}
-                texto_pendiente={guardando ? "Guardando..." : "Asentar Calificación"}
-                titulo_pendiente="Registrar calificación del mentor sobre 20 puntos"
-                icono_pendiente="check"
-                alEjecutarPendiente={manejarGuardarEvaluacionMentor}
-                texto_completado={guardando ? "Actualizando..." : "Evaluado (Actualizar)"}
-                titulo_completado="Evaluación asentada — clic para guardar modificaciones"
-                alHacerClicCompletado={manejarGuardarEvaluacionMentor}
-                cargando={guardando}
-              />
-            </>
-          )}
+          {contenido_pie}
         </DialogFooter>
-      </DialogContent>
 
-      {/* Diálogo de Confirmación Institucional */}
-      {DialogoConfirmacionInstitucional}
+        {DialogoConfirmacionInstitucional}
+      </DialogContent>
     </Dialog>
   );
+}
+
+export function FormularioMentorModal(props: FormularioMentorModalProps) {
+  return <FormularioMentorContenido {...props} modo_pagina={false} />;
 }

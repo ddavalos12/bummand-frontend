@@ -2,12 +2,11 @@
 
 import React, { useState } from "react";
 import {
-  Bus,
   MapPin,
   ArrowRightLeft,
   Navigation,
-  Calendar as CalendarIcon,
   ShieldAlert,
+  Repeat,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -30,21 +29,22 @@ import { useFormularioValidado } from "@/hooks/useFormularioValidado";
 import { useConfirmacionDialogo } from "@/hooks/useConfirmacionDialogo";
 import { toast } from "sonner";
 
-/**
- * @component RegistroRecorrido
- * @description Formulario para registrar recorridos de pasajes con ingreso libre de paradas,
- * detección GPS en tiempo real (Nominatim) y cálculo exacto del 80% de reembolso.
- */
 export interface RegistroRecorridoProps {
   onCerrar?: () => void;
 }
 
+interface CoordenadaGps {
+  lat: number;
+  lng: number;
+}
+
 export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
   const { usuario } = usarAutenticacion();
-  const [paso, set_paso] = useState<"ida" | "vuelta">("ida");
   const [tipo_actividad, set_tipo_actividad] = useState<
     "Prácticas" | "Acciones de Servicio"
   >("Prácticas");
+  const [solo_ida_manual, set_solo_ida_manual] = useState(false);
+  const [vuelta_personalizada, set_vuelta_personalizada] = useState(false);
 
   const {
     confirmarCierreSinCompletar,
@@ -60,19 +60,19 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
     },
     {
       origen: {
-        obligatorio: "El punto de origen es requerido.",
-        min_caracteres: { longitud: 3, mensaje: "El origen debe tener al menos 3 caracteres." },
+        obligatorio: "El punto de salida es requerido.",
+        min_caracteres: { longitud: 3, mensaje: "La salida debe tener al menos 3 caracteres." },
       },
       destino: {
-        obligatorio: "El punto de destino es requerido.",
-        min_caracteres: { longitud: 3, mensaje: "El destino debe tener al menos 3 caracteres." },
+        obligatorio: "El punto de llegada es requerido.",
+        min_caracteres: { longitud: 3, mensaje: "La llegada debe tener al menos 3 caracteres." },
         validador: (val, valores) => {
           if (
             String(val).trim().toLowerCase() ===
-            String(valores.origen).trim().toLowerCase() &&
+              String(valores.origen).trim().toLowerCase() &&
             String(val).trim().length > 0
           ) {
-            return "El destino no puede ser idéntico al origen.";
+            return "La llegada no puede ser idéntica a la salida.";
           }
           return null;
         },
@@ -91,39 +91,57 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
 
   const [medio_transporte, set_medio_transporte] = useState<string>("Minibús Interciudad");
   const [calles_declaradas, set_calles_declaradas] = useState<string>("");
+  const [coord_origen, set_coord_origen] = useState<CoordenadaGps | null>(null);
+  const [coord_destino, set_coord_destino] = useState<CoordenadaGps | null>(null);
 
-  const [ida_monto, set_ida_monto] = useState(0);
-  const [ida_origen, set_ida_origen] = useState("");
-  const [ida_destino, set_ida_destino] = useState("");
-  const [ida_calles, set_ida_calles] = useState("");
-  const [ida_medio, set_ida_medio] = useState("");
+  const [vuelta_origen, set_vuelta_origen] = useState<string>("");
+  const [vuelta_destino, set_vuelta_destino] = useState<string>("");
+  const [vuelta_calles, set_vuelta_calles] = useState<string>("");
+  const [vuelta_monto, set_vuelta_monto] = useState<string>("3.50");
+  const [vuelta_medio, set_vuelta_medio] = useState<string>("Minibús Interciudad");
+
   const [cargando, set_cargando] = useState(false);
-  const [modo_seleccion, set_modo_seleccion] = useState<"origen" | "destino">("origen");
+  const [capturando_gps_campo, set_capturando_gps_campo] = useState<"origen" | "destino" | null>(null);
+
+  const actividad_clave =
+    tipo_actividad === "Prácticas" ? "practicas" : "acciones_servicio";
+  const usuario_ext = usuario as (typeof usuario & {
+    modalidad_pasajes?: string;
+    configuracion_pasajes_actividades?: Record<string, string>;
+  }) | null;
+  const modalidad_usuario = usuario_ext?.modalidad_pasajes || "ida_y_vuelta";
+  const config_actividades = usuario_ext?.configuracion_pasajes_actividades || {};
+  const es_solo_ida_restringido =
+    (config_actividades[actividad_clave] || modalidad_usuario) === "solo_ida";
+  const es_solo_ida_efectivo = es_solo_ida_restringido || solo_ida_manual;
 
   const tiene_datos_ingresados =
     formulario.valores.origen.trim() !== "" ||
     formulario.valores.destino.trim() !== "" ||
     calles_declaradas.trim() !== "" ||
-    paso === "vuelta" ||
-    ida_origen.trim() !== "" ||
-    ida_destino.trim() !== "" ||
     formulario.tiene_cambios;
+
+  const reiniciarFormularioCompleto = () => {
+    formulario.reiniciarFormulario();
+    set_calles_declaradas("");
+    set_medio_transporte("Minibús Interciudad");
+    set_coord_origen(null);
+    set_coord_destino(null);
+    set_solo_ida_manual(false);
+    set_vuelta_personalizada(false);
+    set_vuelta_origen("");
+    set_vuelta_destino("");
+    set_vuelta_calles("");
+    set_vuelta_monto("3.50");
+    set_vuelta_medio("Minibús Interciudad");
+    set_tipo_actividad("Prácticas");
+  };
 
   const manejarCancelarOdescartar = () => {
     confirmarCierreSinCompletar(
       tiene_datos_ingresados,
       () => {
-        set_paso("ida");
-        formulario.reiniciarFormulario();
-        set_ida_monto(0);
-        set_ida_origen("");
-        set_ida_destino("");
-        set_ida_calles("");
-        set_ida_medio("");
-        set_calles_declaradas("");
-        set_medio_transporte("Minibús Interciudad");
-        set_modo_seleccion("origen");
-        set_tipo_actividad("Prácticas");
+        reiniciarFormularioCompleto();
         if (onCerrar) {
           onCerrar();
         }
@@ -132,10 +150,10 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
     );
   };
 
-  // Consultar tarifas oficiales desde el backend
-  const fecha_consulta_str = formulario.valores.fecha instanceof Date
-    ? formulario.valores.fecha.toISOString().split("T")[0]
-    : new Date().toISOString().split("T")[0];
+  const fecha_consulta_str =
+    formulario.valores.fecha instanceof Date
+      ? formulario.valores.fecha.toISOString().split("T")[0]
+      : new Date().toISOString().split("T")[0];
 
   useConsulta<Array<{ id: number; costo_bs: number; medio_transporte: string }>>(
     `tarifas_oficiales_${fecha_consulta_str}`,
@@ -144,14 +162,17 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
 
   useTiempoReal({
     eventos: {
-      pasajes_actualizados: () => {
-        // Evento de pasajes recibido en tiempo real
-      },
+      pasajes_actualizados: () => {},
     },
   });
 
-  const monto_num = parseFloat(String(formulario.valores.monto) || "0");
-  const total = paso === "ida" ? monto_num : ida_monto + monto_num;
+  const monto_ida_num = parseFloat(String(formulario.valores.monto) || "0") || 0;
+  const monto_vuelta_num = es_solo_ida_efectivo
+    ? 0
+    : vuelta_personalizada
+    ? parseFloat(String(vuelta_monto) || "0") || 0
+    : monto_ida_num;
+  const total = monto_ida_num + monto_vuelta_num;
   const devolucion = total * 0.8;
 
   const inferirMedioTransporte = (tarifa: number, orig: string, dest: string): string => {
@@ -184,6 +205,9 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
   const intercambiarParadas = () => {
     const temp_origen = String(formulario.valores.origen);
     const temp_destino = String(formulario.valores.destino);
+    const temp_coord = coord_origen;
+    set_coord_origen(coord_destino);
+    set_coord_destino(temp_coord);
     formulario.establecerValores({
       origen: temp_destino,
       destino: temp_origen,
@@ -191,7 +215,6 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
   };
 
   const resolverUbicacionGpsReal = async (lat: number, lng: number): Promise<string> => {
-    // Geocodificación inversa con Nominatim para calle y zona real
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 4000);
@@ -204,7 +227,13 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
         const data = await resp.json();
         const addr = data.address || {};
         const calle =
-          addr.road || addr.pedestrian || addr.footway || addr.path || addr.residential || addr.amenity || addr.building;
+          addr.road ||
+          addr.pedestrian ||
+          addr.footway ||
+          addr.path ||
+          addr.residential ||
+          addr.amenity ||
+          addr.building;
         let barrio = String(addr.neighbourhood || addr.quarter || addr.suburb || "").trim();
         const suburb_raw = String(addr.suburb || "").trim();
         const limpiarCiudad = (v?: string) =>
@@ -225,135 +254,113 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
         }
 
         if (calle && String(calle).trim().length > 0) {
-          if (barrio) {
-            return `${calle}, ${barrio}`;
-          } else if (distrito) {
-            return `${calle}, ${distrito}`;
-          }
+          if (barrio) return `${calle}, ${barrio}`;
+          if (distrito) return `${calle}, ${distrito}`;
           return `${calle}`;
-        } else {
-          const zona = barrio || distrito;
-          if (zona) {
-            const contexto =
-              suburb_raw && suburb_raw.toLowerCase() !== zona.toLowerCase() && !en_bella_vista
-                ? suburb_raw
-                : ciudad;
-            return contexto && contexto.toLowerCase() !== zona.toLowerCase()
-              ? `Zona ${zona}, ${contexto}`
-              : `Zona ${zona}`;
-          }
+        }
+        const zona = barrio || distrito;
+        if (zona) {
+          const contexto =
+            suburb_raw && suburb_raw.toLowerCase() !== zona.toLowerCase() && !en_bella_vista
+              ? suburb_raw
+              : ciudad;
+          return contexto && contexto.toLowerCase() !== zona.toLowerCase()
+            ? `Zona ${zona}, ${contexto}`
+            : `Zona ${zona}`;
         }
       }
-    } catch (_e) {
-      // Fallback
+    } catch {
+      // Fallback por coordenadas
     }
-
     return `Ubicación GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
   };
 
-  const [capturando_gps_campo, set_capturando_gps_campo] = useState<"origen" | "destino" | null>(null);
-
   const capturarGpsParaCampo = (campo: "origen" | "destino") => {
-    if (typeof window !== "undefined" && navigator.geolocation) {
-      set_capturando_gps_campo(campo);
-      toast.info("Obteniendo coordenadas GPS en tiempo real...");
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          const ubicacion = await resolverUbicacionGpsReal(lat, lng);
+    if (typeof window === "undefined" || !navigator.geolocation) {
+      toast.error("El navegador no admite geolocalización GPS.");
+      return;
+    }
+
+    set_capturando_gps_campo(campo);
+    toast.info("Obteniendo coordenadas GPS en tiempo real...");
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const ubicacion = await resolverUbicacionGpsReal(lat, lng);
+
+        if (campo === "origen") {
+          set_coord_origen({ lat, lng });
+        } else {
+          set_coord_destino({ lat, lng });
+        }
+
+        const valor_actual = String(formulario.valores[campo] || "").trim();
+        if (!valor_actual || valor_actual.startsWith("Ubicación GPS (")) {
           formulario.cambiarValor(campo, ubicacion);
+        }
 
-          // Si el otro campo tiene el mismo valor o está vacío, evitar duplicidad asignando la sede
-          const otro_campo = campo === "origen" ? "destino" : "origen";
-          const otro_valor = String(formulario.valores[otro_campo] || "").trim();
-          if (otro_valor.toLowerCase() === ubicacion.toLowerCase()) {
-            const sede_default = "Oficina Central Diaconía (Av. Juan Pablo II, El Alto)";
-            formulario.cambiarValor(otro_campo, sede_default);
-          }
-
-          toast.success("✓ Ubicación en tiempo real fijada", {
-            description: ubicacion,
-          });
-          set_capturando_gps_campo(null);
-        },
-        () => {
-          const fallback =
-            campo === "origen" ? "Villa Adela, El Alto" : "Oficina Central Diaconía (Av. Juan Pablo II, El Alto)";
-          formulario.cambiarValor(campo, fallback);
-          toast.info(`Ubicación aproximada asignada: ${fallback}`);
-          set_capturando_gps_campo(null);
-        },
-        { timeout: 5000, enableHighAccuracy: true }
-      );
-    } else {
-      formulario.cambiarValor(
-        campo,
-        campo === "origen" ? "Villa Adela, El Alto" : "Oficina Central Diaconía (Av. Juan Pablo II, El Alto)"
-      );
-    }
+        toast.success("✓ Ubicación GPS marcada", {
+          description: valor_actual && !valor_actual.startsWith("Ubicación GPS (") ? valor_actual : ubicacion,
+        });
+        set_capturando_gps_campo(null);
+      },
+      () => {
+        toast.error("No se pudo obtener el GPS. Verifica los permisos de ubicación.");
+        set_capturando_gps_campo(null);
+      },
+      { timeout: 6000, enableHighAccuracy: true }
+    );
   };
 
-  const manejarSiguientePaso = () => {
+  const invertirTramoIntermedio = (texto: string): string => {
+    const limpio = texto.trim();
+    if (!limpio) return "";
+    const segmentos = limpio
+      .split(/\s*(?:→|->|–|—|-)\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return segmentos.length > 1 ? [...segmentos].reverse().join(" → ") : limpio;
+  };
+
+  const manejarGuardadoUnificado = async () => {
     if (!formulario.validarFormulario()) {
       return;
     }
-    // Validación TAREA-01: Origen !== Destino
-    if (
-      String(formulario.valores.origen).trim().toLowerCase() ===
-      String(formulario.valores.destino).trim().toLowerCase()
-    ) {
-      toast.error("El punto de origen y destino no pueden ser la misma ubicación o parada");
+
+    const origen_val = String(formulario.valores.origen).trim();
+    const destino_val = String(formulario.valores.destino).trim();
+
+    if (origen_val.toLowerCase() === destino_val.toLowerCase()) {
+      toast.error("La salida y la llegada no pueden ser la misma ubicación.");
       return;
     }
-    const monto_actual = parseFloat(String(formulario.valores.monto) || "0");
-    const destino_actual = String(formulario.valores.destino);
-    const origen_actual = String(formulario.valores.origen);
 
-    set_ida_monto(monto_actual);
-    set_ida_origen(origen_actual);
-    set_ida_destino(destino_actual);
-    set_ida_medio(medio_transporte || inferirMedioTransporte(monto_actual, origen_actual, destino_actual));
-    set_ida_calles(calles_declaradas || `${origen_actual} → ${destino_actual}`);
-
-    formulario.establecerValores({
-      origen: destino_actual,
-      destino: "",
-    });
-    set_calles_declaradas("");
-    set_paso("vuelta");
-    set_modo_seleccion("destino");
-  };
-
-  // TAREA-14: Determinar si la actividad actual está restringida a "Solo Ida"
-  const actividad_clave =
-    tipo_actividad === "Prácticas"
-      ? "practicas"
-      : "acciones_servicio";
-  const modalidad_usuario = (usuario as any)?.modalidad_pasajes || "ida_y_vuelta";
-  const config_actividades = (usuario as any)?.configuracion_pasajes_actividades || {};
-  const es_solo_ida = (config_actividades[actividad_clave] || modalidad_usuario) === "solo_ida";
-
-  const manejarGuardadoSoloIda = async () => {
-    if (!formulario.validarFormulario()) {
-      return;
+    if (!es_solo_ida_efectivo && vuelta_personalizada) {
+      if (!vuelta_origen.trim() || !vuelta_destino.trim()) {
+        toast.error("Completa salida y llegada de la vuelta personalizada.");
+        return;
+      }
+      if (vuelta_origen.trim().toLowerCase() === vuelta_destino.trim().toLowerCase()) {
+        toast.error("La salida y llegada de vuelta no pueden ser iguales.");
+        return;
+      }
+      if (monto_vuelta_num <= 0) {
+        toast.error("Ingresa una tarifa válida para la vuelta.");
+        return;
+      }
     }
-    if (
-      String(formulario.valores.origen).trim().toLowerCase() ===
-      String(formulario.valores.destino).trim().toLowerCase()
-    ) {
-      toast.error("El punto de origen y destino no pueden ser la misma ubicación o parada");
-      return;
-    }
+
     set_cargando(true);
     const becario_id = usuario?.becario_id || usuario?.id || 1;
-    const fecha_val = formulario.valores.fecha instanceof Date ? formulario.valores.fecha : new Date();
+    const fecha_val =
+      formulario.valores.fecha instanceof Date ? formulario.valores.fecha : new Date();
     const fecha_iso = fecha_val.toISOString();
-    const origen_val = String(formulario.valores.origen);
-    const destino_val = String(formulario.valores.destino);
-    const monto_val = parseFloat(String(formulario.valores.monto) || "0");
-    const medio_ida = medio_transporte || inferirMedioTransporte(monto_val, origen_val, destino_val);
-    const calles_ida = calles_declaradas || `${origen_val} → ${destino_val}`;
+    const medio_ida =
+      medio_transporte || inferirMedioTransporte(monto_ida_num, origen_val, destino_val);
+    const calles_ida = calles_declaradas.trim() || undefined;
+    const tipo_actividad_api =
+      tipo_actividad === "Acciones de Servicio" ? "acciones_servicio" : "practicas";
 
     try {
       await clienteApi.post("/api/pasajes/recorridos", {
@@ -361,108 +368,57 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
         tramo: "ida",
         origen: origen_val,
         destino: destino_val,
-        tarifa: monto_val,
+        tarifa: monto_ida_num,
         fecha: fecha_iso,
-        tipo_actividad,
+        tipo_actividad: tipo_actividad_api,
         medio_transporte: medio_ida,
-        calles_declaradas: calles_ida,
-        apoyo_realizado: `${tipo_actividad} - Desplazamiento institucional (Solo Ida)`,
-      });
-
-      toast.success("Recorrido de Ida registrado con éxito (Solo Ida habilitado).", {
-        description: `Devolución acreditada del 80%: Bs ${(monto_val * 0.8).toFixed(2)} sobre Bs ${monto_val.toFixed(2)}.`,
-      });
-    } catch {
-      toast.info("Recorrido de Solo Ida registrado localmente.");
-    } finally {
-      set_paso("ida");
-      formulario.reiniciarFormulario();
-      set_ida_monto(0);
-      set_ida_origen("");
-      set_ida_destino("");
-      set_ida_calles("");
-      set_ida_medio("");
-      set_calles_declaradas("");
-      set_medio_transporte("Minibús Interciudad");
-      set_modo_seleccion("origen");
-      set_tipo_actividad("Prácticas");
-      set_cargando(false);
-    }
-  };
-
-  const manejarGuardado = async () => {
-    if (!formulario.validarFormulario()) {
-      return;
-    }
-    if (
-      String(formulario.valores.origen).trim().toLowerCase() ===
-      String(formulario.valores.destino).trim().toLowerCase()
-    ) {
-      toast.error("El punto de origen y destino no pueden ser la misma ubicación o parada");
-      return;
-    }
-    set_cargando(true);
-    const becario_id = usuario?.becario_id || usuario?.id || 1;
-    const fecha_val = formulario.valores.fecha instanceof Date ? formulario.valores.fecha : new Date();
-    const fecha_iso = fecha_val.toISOString();
-    const origen_val = String(formulario.valores.origen);
-    const destino_val = String(formulario.valores.destino);
-    const monto_val = parseFloat(String(formulario.valores.monto) || "0");
-
-    const medio_vuelta = medio_transporte || inferirMedioTransporte(monto_val, origen_val, destino_val);
-    const calles_vuelta = calles_declaradas || `${origen_val} → ${destino_val}`;
-
-    try {
-      // Registrar tramo de ida en endpoint oficial
-      if (ida_monto > 0 && ida_origen) {
-        await clienteApi.post("/api/pasajes/recorridos", {
-          becario_id,
-          tramo: "ida",
-          origen: ida_origen,
-          destino: ida_destino,
-          tarifa: ida_monto,
-          fecha: fecha_iso,
-          tipo_actividad,
-          medio_transporte: ida_medio || "Minibús Interciudad",
-          calles_declaradas: ida_calles || `${ida_origen} → ${ida_destino}`,
-          apoyo_realizado: `${tipo_actividad} - Desplazamiento institucional a sede`,
-        });
-      }
-
-      // Registrar tramo actual (vuelta o tramo único)
-      await clienteApi.post("/api/pasajes/recorridos", {
-        becario_id,
-        tramo: paso,
-        origen: origen_val,
-        destino: destino_val,
-        tarifa: monto_val,
-        fecha: fecha_iso,
-        tipo_actividad,
-        medio_transporte: medio_vuelta,
-        calles_declaradas: calles_vuelta,
+        ...(calles_ida ? { calles_declaradas: calles_ida } : {}),
+        ...(coord_origen ? { lat_origen: coord_origen.lat, lng_origen: coord_origen.lng } : {}),
+        ...(coord_destino ? { lat_destino: coord_destino.lat, lng_destino: coord_destino.lng } : {}),
         apoyo_realizado: `${tipo_actividad} - Desplazamiento institucional`,
       });
+
+      if (!es_solo_ida_efectivo && monto_vuelta_num > 0) {
+        const orig_v = vuelta_personalizada ? vuelta_origen.trim() : destino_val;
+        const dest_v = vuelta_personalizada ? vuelta_destino.trim() : origen_val;
+        const calles_v = vuelta_personalizada
+          ? vuelta_calles.trim() || undefined
+          : calles_ida
+          ? invertirTramoIntermedio(calles_ida)
+          : undefined;
+        const medio_v = vuelta_personalizada
+          ? vuelta_medio || inferirMedioTransporte(monto_vuelta_num, orig_v, dest_v)
+          : medio_ida;
+
+        await clienteApi.post("/api/pasajes/recorridos", {
+          becario_id,
+          tramo: "vuelta",
+          origen: orig_v,
+          destino: dest_v,
+          tarifa: monto_vuelta_num,
+          fecha: fecha_iso,
+          tipo_actividad: tipo_actividad_api,
+          medio_transporte: medio_v,
+          ...(calles_v ? { calles_declaradas: calles_v } : {}),
+          ...(coord_destino ? { lat_origen: coord_destino.lat, lng_origen: coord_destino.lng } : {}),
+          ...(coord_origen ? { lat_destino: coord_origen.lat, lng_destino: coord_origen.lng } : {}),
+          apoyo_realizado: `${tipo_actividad} - Retorno institucional`,
+        });
+      }
 
       toast.success("Recorrido registrado exitosamente", {
         description: `Devolución acreditada del 80%: Bs ${devolucion.toFixed(2)} sobre Bs ${total.toFixed(2)}.`,
       });
-    } catch {
-      // Fallback en modo desconectado / demo
-      toast.info("Recorrido guardado localmente", {
-        description: `Modo fuera de línea. Devolución calculada (80%): Bs ${devolucion.toFixed(2)}.`,
-      });
+      reiniciarFormularioCompleto();
+      if (onCerrar) {
+        onCerrar();
+      }
+    } catch (error: unknown) {
+      const err_obj = error && typeof error === "object" ? (error as { mensaje?: string; message?: string }) : null;
+      toast.error(
+        err_obj?.mensaje || err_obj?.message || "No se pudo registrar el recorrido en el servidor."
+      );
     } finally {
-      set_paso("ida");
-      formulario.reiniciarFormulario();
-      set_ida_monto(0);
-      set_ida_origen("");
-      set_ida_destino("");
-      set_ida_calles("");
-      set_ida_medio("");
-      set_calles_declaradas("");
-      set_medio_transporte("Minibús Interciudad");
-      set_modo_seleccion("origen");
-      set_tipo_actividad("Prácticas");
       set_cargando(false);
     }
   };
@@ -470,24 +426,14 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
   return (
     <Card className="border-[#E5E7EB] shadow-sm bg-white rounded-2xl overflow-hidden max-h-[90vh] flex flex-col">
       <CardContent className="p-6 pt-5 space-y-4 overflow-y-auto flex-1">
-        {/* Encabezado con Indicador de Paso (Ida / Vuelta) */}
         <div className="flex items-center justify-between pb-3 border-b border-[#E5E7EB]/60 sticky top-0 bg-white z-10">
           <div className="flex items-center gap-2">
-            <div className={`w-2.5 h-2.5 rounded-full ${paso === "ida" ? "bg-[#00ABBD]" : "bg-[#FFB600]"}`} />
+            <div className="w-2.5 h-2.5 rounded-full bg-[#00ABBD]" />
             <span className="font-mono text-xs font-bold tracking-wider text-[#035683]">
-              DECLARACIÓN DE RECORRIDO ({paso.toUpperCase()})
+              DECLARACIÓN DE RECORRIDO ({es_solo_ida_efectivo ? "SOLO IDA" : "IDA Y VUELTA"})
             </span>
           </div>
           <div className="flex items-center gap-2">
-            {paso === "vuelta" && (
-              <button
-                type="button"
-                onClick={() => set_paso("ida")}
-                className="text-xs text-[#007BBE] font-mono hover:underline font-semibold"
-              >
-                ← Modificar Ida
-              </button>
-            )}
             {(tiene_datos_ingresados || onCerrar) && (
               <Button
                 type="button"
@@ -503,17 +449,43 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
           </div>
         </div>
 
-        {/* Banner Informativo si es Solo Ida */}
-        {es_solo_ida && (
+        {es_solo_ida_restringido ? (
           <div className="p-3 bg-amber-50 border border-amber-200/80 rounded-xl text-xs text-amber-900 flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
               <strong>Modalidad asignada por Administración:</strong> Para esta actividad solo está habilitado el registro de <strong>Solo Ida</strong>.
             </span>
           </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => set_solo_ida_manual(false)}
+              className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                !solo_ida_manual
+                  ? "bg-[#007BBE] text-white shadow-xs"
+                  : "text-slate-600 hover:text-[#035683]"
+              }`}
+            >
+              Ida y vuelta
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                set_solo_ida_manual(true);
+                set_vuelta_personalizada(false);
+              }}
+              className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                solo_ida_manual
+                  ? "bg-[#007BBE] text-white shadow-xs"
+                  : "text-slate-600 hover:text-[#035683]"
+              }`}
+            >
+              Solo ida
+            </button>
+          </div>
         )}
 
-        {/* Selector de Tipo de Actividad */}
         <div>
           <Label className="font-mono text-[10px] font-bold tracking-wider text-[#007BBE] uppercase mb-1.5 block">
             Tipo de Actividad
@@ -541,7 +513,6 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
           </p>
         </div>
 
-        {/* Selector de Fecha */}
         <div>
           <Label className="font-mono text-[10px] font-bold tracking-wider text-[#007BBE] uppercase mb-1.5 block">
             Fecha del Desplazamiento
@@ -559,142 +530,138 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
           {formulario.renderizarMensajeError("fecha")}
         </div>
 
-        {/* Campos Origen y Destino */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#035683]">
-              Solo Punto Inicial y Punto Final con GPS
+              Ruta (Salida libre · Llegada con GPS)
             </span>
             <button
               type="button"
               onClick={intercambiarParadas}
-              className="text-[11px] text-[#007BBE] hover:underline flex items-center gap-1 font-medium"
+              className="text-[11px] text-[#007BBE] hover:underline flex items-center gap-1 font-medium cursor-pointer"
             >
               <ArrowRightLeft className="w-3 h-3" />
-              Invertir Origen / Destino
+              Invertir
             </button>
           </div>
 
-          {/* Campo Origen */}
           <div className="relative">
             <div
-              onClick={() => set_modo_seleccion("origen")}
-              className={`flex items-center gap-3 p-3 bg-white border-1.5 rounded-xl cursor-pointer transition-colors ${
+              className={`flex items-center gap-3 p-3 bg-white border-1.5 rounded-xl transition-colors ${
                 formulario.esCampoInvalido("origen")
                   ? "border-[#E2694B] bg-[#E2694B]/5 ring-2 ring-[#E2694B]/20"
-                  : modo_seleccion === "origen"
-                  ? "border-[#00ABBD] ring-2 ring-[#00ABBD]/20"
                   : "border-[#E5E7EB] hover:border-slate-400"
               }`}
             >
-              <MapPin className="w-4 h-4 text-[#E2694B] shrink-0" />
+              <MapPin className="w-4 h-4 text-[#00ABBD] shrink-0" />
               <div className="flex-1">
                 <span className="text-[10px] font-mono text-muted-foreground uppercase block leading-none mb-1">
-                  Punto Inicial — Origen (Fijar con GPS o escribir)
+                  1 · Salida / Origen (libre, puedes escribir desde oficina)
                 </span>
                 <Input
-                  placeholder="Ej: Calle o zona de partida"
+                  placeholder="Ej: Av. Juan Pablo II, Villa Adela"
                   value={String(formulario.valores.origen)}
-                  onFocus={() => set_modo_seleccion("origen")}
                   onChange={(e) => formulario.cambiarValor("origen", e.target.value)}
                   onBlur={() => formulario.tocarCampo("origen")}
                   className="border-none shadow-none h-auto p-0 focus-visible:ring-0 text-xs font-semibold bg-transparent"
                 />
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    capturarGpsParaCampo("origen");
-                  }}
-                  disabled={capturando_gps_campo !== null}
-                  title="Capturar y fijar ubicación GPS actual"
-                  className="h-7 px-2 text-[11px] font-bold border-[#CBD5E1] bg-[#F1F5F9] text-[#035683] hover:bg-[#00ABBD]/10 hover:border-[#00ABBD] rounded-lg flex items-center gap-1 cursor-pointer"
-                >
-                  <Navigation className={`w-3 h-3 text-[#00ABBD] ${capturando_gps_campo === "origen" ? "animate-spin text-[#FFB600]" : ""}`} />
-                  <span>{capturando_gps_campo === "origen" ? "Detectando..." : "📍 Fijar GPS"}</span>
-                </Button>
-              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => capturarGpsParaCampo("origen")}
+                disabled={capturando_gps_campo !== null}
+                title="Capturar GPS opcional de salida"
+                className="h-7 px-2 text-[11px] font-bold border-[#CBD5E1] bg-[#F1F5F9] text-[#035683] hover:bg-[#00ABBD]/10 rounded-lg flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Navigation
+                  className={`w-3 h-3 text-[#00ABBD] ${
+                    capturando_gps_campo === "origen" ? "animate-spin text-[#FFB600]" : ""
+                  }`}
+                />
+                <span>{coord_origen ? "GPS ✓" : "GPS"}</span>
+              </Button>
             </div>
             {formulario.renderizarMensajeError("origen")}
           </div>
 
-          {/* Campo Destino */}
+          <div>
+            <Label className="font-mono text-[10px] font-bold tracking-wider text-[#007BBE] uppercase mb-1.5 flex items-center justify-between">
+              <span className="flex items-center gap-1">
+                <Navigation className="w-3 h-3 text-[#00ABBD]" />
+                2 · Tramo intermedio / Transbordo
+              </span>
+              <span className="text-muted-foreground font-normal lowercase text-[10px]">
+                (opcional — sin GPS)
+              </span>
+            </Label>
+            <Input
+              placeholder="Ej: Ceja, Av. 6 de Marzo"
+              value={calles_declaradas}
+              onChange={(e) => set_calles_declaradas(e.target.value)}
+              className="bg-white border-[#E5E7EB] h-9 text-xs rounded-xl focus:ring-[#00ABBD]"
+            />
+          </div>
+
           <div className="relative">
             <div
-              onClick={() => set_modo_seleccion("destino")}
-              className={`flex items-center gap-3 p-3 bg-white border-1.5 rounded-xl cursor-pointer transition-colors ${
+              className={`flex items-center gap-3 p-3 bg-white border-1.5 rounded-xl transition-colors ${
                 formulario.esCampoInvalido("destino")
                   ? "border-[#E2694B] bg-[#E2694B]/5 ring-2 ring-[#E2694B]/20"
-                  : modo_seleccion === "destino"
-                  ? "border-[#00ABBD] ring-2 ring-[#00ABBD]/20"
+                  : coord_destino
+                  ? "border-emerald-400 bg-emerald-50/30"
                   : "border-[#E5E7EB] hover:border-slate-400"
               }`}
             >
               <MapPin className="w-4 h-4 text-[#007BBE] shrink-0" />
               <div className="flex-1">
                 <span className="text-[10px] font-mono text-muted-foreground uppercase block leading-none mb-1">
-                  Punto Final — Destino (Fijar con GPS o escribir)
+                  3 · Llegada / Oficina (Destino con GPS)
                 </span>
                 <Input
-                  placeholder="Ej: Calle, zona o sede de llegada"
+                  placeholder="Ej: Oficina Central Diaconía"
                   value={String(formulario.valores.destino)}
-                  onFocus={() => set_modo_seleccion("destino")}
                   onChange={(e) => formulario.cambiarValor("destino", e.target.value)}
                   onBlur={() => formulario.tocarCampo("destino")}
                   className="border-none shadow-none h-auto p-0 focus-visible:ring-0 text-xs font-semibold bg-transparent"
                 />
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    capturarGpsParaCampo("destino");
-                  }}
-                  disabled={capturando_gps_campo !== null}
-                  title="Capturar y fijar ubicación GPS actual"
-                  className="h-7 px-2 text-[11px] font-bold border-[#CBD5E1] bg-[#F1F5F9] text-[#035683] hover:bg-[#00ABBD]/10 hover:border-[#00ABBD] rounded-lg flex items-center gap-1 cursor-pointer"
-                >
-                  <Navigation className={`w-3 h-3 text-[#007BBE] ${capturando_gps_campo === "destino" ? "animate-spin text-[#FFB600]" : ""}`} />
-                  <span>{capturando_gps_campo === "destino" ? "Detectando..." : "📍 Fijar GPS"}</span>
-                </Button>
-              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant={coord_destino ? "outline" : "default"}
+                onClick={() => capturarGpsParaCampo("destino")}
+                disabled={capturando_gps_campo !== null}
+                title="Marcar GPS de llegada en la oficina"
+                className={`h-7 px-2.5 text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer shrink-0 ${
+                  coord_destino
+                    ? "border-emerald-400 bg-emerald-50 text-emerald-800"
+                    : "bg-[#007BBE] hover:bg-[#035683] text-white"
+                }`}
+              >
+                <Navigation
+                  className={`w-3 h-3 ${
+                    capturando_gps_campo === "destino" ? "animate-spin" : ""
+                  }`}
+                />
+                <span>
+                  {capturando_gps_campo === "destino"
+                    ? "Detectando..."
+                    : coord_destino
+                    ? "✓ GPS llegada"
+                    : "Marcar GPS"}
+                </span>
+              </Button>
             </div>
             {formulario.renderizarMensajeError("destino")}
           </div>
         </div>
 
-        {/* Trazado de Calles Declaradas (Opcional / Texto libre sin GPS ni internet) */}
-        <div>
-          <Label className="font-mono text-[10px] font-bold tracking-wider text-[#007BBE] uppercase mb-1.5 flex items-center justify-between">
-            <span className="flex items-center gap-1">
-              <Navigation className="w-3 h-3 text-[#00ABBD]" />
-              Tramo intermedio / Calles o transbordos
-            </span>
-            <span className="text-muted-foreground font-normal lowercase text-[10px]">(opcional — sin GPS ni internet)</span>
-          </Label>
-          <Input
-            placeholder="Ej: Ceja El Alto → Av. Naciones Unidas → Estación Central"
-            value={calles_declaradas}
-            onChange={(e) => set_calles_declaradas(e.target.value)}
-            className="bg-white border-[#E5E7EB] h-9 text-xs rounded-xl focus:ring-[#00ABBD]"
-          />
-          <p className="text-[10px] text-muted-foreground mt-1">
-            Solo se requieren Punto Inicial y Punto Final con GPS. Este tramo intermedio es texto libre opcional sin GPS ni internet.
-          </p>
-        </div>
-
-        {/* Tarifa Oficial Regulada */}
         <div className="bg-[#E3F9FA] rounded-xl p-3.5 space-y-2">
           <div className="flex items-center justify-between">
             <p className="font-mono text-[10px] font-bold tracking-wider text-[#007BBE] uppercase">
-              Tarifa Oficial Regulada
+              Tarifa Oficial del Tramo
             </p>
             {medio_transporte && (
               <span className="text-[10.5px] font-mono font-semibold text-[#035683] bg-white/80 px-2 py-0.5 rounded border border-[#C9E5E4]">
@@ -721,11 +688,21 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
                 <SelectValue placeholder="Seleccionar tarifa institucional" />
               </SelectTrigger>
               <SelectContent className="bg-white border-[#E5E7EB]">
-                <SelectItem value="3.50" etiqueta="Minibús Interciudad (Bs 3.50)">Minibús Interciudad / El Alto (Bs 3.50)</SelectItem>
-                <SelectItem value="2.60" etiqueta="Minibús Directo LP (Bs 2.60)">Minibús Tramo Directo La Paz (Bs 2.60)</SelectItem>
-                <SelectItem value="2.00" etiqueta="Micro / Colectivo (Bs 2.00)">Micro / Colectivo Urbano (Bs 2.00)</SelectItem>
-                <SelectItem value="3.00" etiqueta="Mi Teleférico (Bs 3.00)">Mi Teleférico (Bs 3.00)</SelectItem>
-                <SelectItem value="4.00" etiqueta="Trufi Troncal (Bs 4.00)">Trufi Troncal (Bs 4.00)</SelectItem>
+                <SelectItem value="3.50" etiqueta="Minibús Interciudad (Bs 3.50)">
+                  Minibús Interciudad / El Alto (Bs 3.50)
+                </SelectItem>
+                <SelectItem value="2.60" etiqueta="Minibús Directo LP (Bs 2.60)">
+                  Minibús Tramo Directo La Paz (Bs 2.60)
+                </SelectItem>
+                <SelectItem value="2.00" etiqueta="Micro / Colectivo (Bs 2.00)">
+                  Micro / Colectivo Urbano (Bs 2.00)
+                </SelectItem>
+                <SelectItem value="3.00" etiqueta="Mi Teleférico (Bs 3.00)">
+                  Mi Teleférico (Bs 3.00)
+                </SelectItem>
+                <SelectItem value="4.00" etiqueta="Trufi Troncal (Bs 4.00)">
+                  Trufi Troncal (Bs 4.00)
+                </SelectItem>
               </SelectContent>
             </Select>
 
@@ -739,43 +716,90 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
                 value={String(formulario.valores.monto)}
                 onChange={(e) => formulario.cambiarValor("monto", e.target.value)}
                 onBlur={() => formulario.tocarCampo("monto")}
-                className={formulario.obtenerClaseInput("monto", "w-20 bg-white border-[#C9E5E4] h-9 text-xs font-mono font-bold")}
+                className={formulario.obtenerClaseInput(
+                  "monto",
+                  "w-20 bg-white border-[#C9E5E4] h-9 text-xs font-mono font-bold"
+                )}
               />
             </div>
           </div>
           {formulario.renderizarMensajeError("monto")}
-
-          <div className="flex flex-wrap gap-1.5 pt-1">
-            {[
-              { etiqueta: "Interciudad 3.50", valor: "3.50", medio: "Minibús Interciudad" },
-              { etiqueta: "Minibús 2.60", valor: "2.60", medio: "Minibús Urbano" },
-              { etiqueta: "Micro 2.00", valor: "2.00", medio: "Micro / Colectivo" },
-              { etiqueta: "Teleférico 3.00", valor: "3.00", medio: "Mi Teleférico" },
-              { etiqueta: "Trufi 4.00", valor: "4.00", medio: "Trufi Troncal" },
-            ].map((t) => (
-              <button
-                key={t.valor}
-                type="button"
-                onClick={() => {
-                  formulario.cambiarValor("monto", t.valor);
-                  set_medio_transporte(t.medio);
-                }}
-                className={`text-[10.5px] px-2 py-0.5 rounded-md border font-medium transition-colors ${
-                  String(formulario.valores.monto) === t.valor
-                    ? "bg-[#035683] text-white border-[#035683]"
-                    : "bg-white text-gray-700 border-[#E5E7EB] hover:bg-gray-50"
-                }`}
-              >
-                {t.etiqueta}
-              </button>
-            ))}
-          </div>
         </div>
 
-        {/* Desglose y Cálculo de Devolución del 80% */}
+        {!es_solo_ida_efectivo && (
+          <div className="p-3 bg-slate-50 border border-[#E5E7EB] rounded-xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-[#035683]">
+                <Repeat className="w-3.5 h-3.5 text-[#00ABBD]" />
+                <span>
+                  {vuelta_personalizada
+                    ? "Vuelta personalizada"
+                    : "Vuelta automática en reversa (misma tarifa)"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const activar = !vuelta_personalizada;
+                  set_vuelta_personalizada(activar);
+                  if (activar) {
+                    if (!vuelta_origen) set_vuelta_origen(String(formulario.valores.destino));
+                    if (!vuelta_destino) set_vuelta_destino(String(formulario.valores.origen));
+                    if (!vuelta_calles && calles_declaradas) {
+                      set_vuelta_calles(invertirTramoIntermedio(calles_declaradas));
+                    }
+                    set_vuelta_monto(String(formulario.valores.monto));
+                    set_vuelta_medio(medio_transporte);
+                  }
+                }}
+                className="text-[11px] font-bold text-[#007BBE] hover:underline cursor-pointer"
+              >
+                {vuelta_personalizada ? "Usar misma ruta" : "Otra ruta"}
+              </button>
+            </div>
+
+            {vuelta_personalizada && (
+              <div className="space-y-2 pt-2 border-t border-[#E5E7EB]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <Input
+                    placeholder="Salida de vuelta"
+                    value={vuelta_origen}
+                    onChange={(e) => set_vuelta_origen(e.target.value)}
+                    className="h-8 text-xs bg-white rounded-xl"
+                  />
+                  <Input
+                    placeholder="Llegada de vuelta"
+                    value={vuelta_destino}
+                    onChange={(e) => set_vuelta_destino(e.target.value)}
+                    className="h-8 text-xs bg-white rounded-xl"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="Tramo intermedio vuelta (opcional)"
+                    value={vuelta_calles}
+                    onChange={(e) => set_vuelta_calles(e.target.value)}
+                    className="h-8 text-xs bg-white rounded-xl flex-1"
+                  />
+                  <Input
+                    type="number"
+                    step="0.10"
+                    placeholder="Bs"
+                    value={vuelta_monto}
+                    onChange={(e) => set_vuelta_monto(e.target.value)}
+                    className="h-8 w-20 text-xs font-mono bg-white rounded-xl"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="p-4 border border-[#E5E7EB] rounded-xl bg-white space-y-2">
           <div className="flex justify-between text-xs text-muted-foreground">
-            <span>Monto del viaje {paso === "vuelta" ? "(Ida + Vuelta)" : "(Solo Ida)"}</span>
+            <span>
+              Monto del viaje {es_solo_ida_efectivo ? "(Solo Ida)" : "(Ida + Vuelta)"}
+            </span>
             <span className="font-bold text-[#122029]">Bs {total.toFixed(2)}</span>
           </div>
           <div className="h-px bg-[#E5E7EB]/60 w-full" />
@@ -785,7 +809,6 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
           </div>
         </div>
 
-        {/* Botón de Acción con BotonJuicy y Cancelar */}
         <div className="flex items-center gap-2 pt-1">
           <Button
             type="button"
@@ -795,43 +818,25 @@ export function RegistroRecorrido({ onCerrar }: RegistroRecorridoProps = {}) {
           >
             Cancelar
           </Button>
-          {es_solo_ida ? (
-            <BotonJuicy
-              type="button"
-              variante="exito"
-              tamaño="md"
-              onClick={manejarGuardadoSoloIda}
-              disabled={cargando}
-              className="flex-1 h-11"
-            >
-              <span>{cargando ? "Registrando en Sistema..." : "Registrar Recorrido (Solo Ida - 80%)"}</span>
-            </BotonJuicy>
-          ) : paso === "ida" ? (
-            <BotonJuicy
-              type="button"
-              variante="primario"
-              tamaño="md"
-              onClick={manejarSiguientePaso}
-              className="flex-1 h-11"
-            >
-              <span>Continuar a Recorrido de Vuelta</span>
-            </BotonJuicy>
-          ) : (
-            <BotonJuicy
-              type="button"
-              variante="exito"
-              tamaño="md"
-              onClick={manejarGuardado}
-              disabled={cargando}
-              className="flex-1 h-11"
-            >
-              <span>{cargando ? "Registrando en Sistema..." : "Confirmar Recorrido Completo (80%)"}</span>
-            </BotonJuicy>
-          )}
+          <BotonJuicy
+            type="button"
+            variante="exito"
+            tamaño="md"
+            onClick={manejarGuardadoUnificado}
+            disabled={cargando}
+            className="flex-1 h-11"
+          >
+            <span>
+              {cargando
+                ? "Registrando en Sistema..."
+                : es_solo_ida_efectivo
+                ? "Registrar Recorrido (Solo Ida - 80%)"
+                : "Registrar Recorrido (Ida y Vuelta - 80%)"}
+            </span>
+          </BotonJuicy>
         </div>
       </CardContent>
 
-      {/* Diálogo de Confirmación Institucional */}
       {DialogoConfirmacionInstitucional}
     </Card>
   );
