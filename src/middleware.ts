@@ -1,16 +1,9 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-export function middleware(solicitud: NextRequest) {
-  const tiene_sesion = solicitud.cookies.get("bumand_sesion")?.value === "1";
-
-  if (!tiene_sesion) {
-    const destino_retorno = `${solicitud.nextUrl.pathname}${solicitud.nextUrl.search}`;
-    const url_login = new URL("/inicio-sesion", solicitud.url);
-    url_login.searchParams.set("redirect", destino_retorno);
-    return NextResponse.redirect(url_login);
-  }
-
+export function middleware(_solicitud: NextRequest) {
+  // La ruta /evaluar-mentor admite acceso público directo mediante token QR firmado (HMAC-SHA256).
+  // La validación del token QR o de la sesión autenticada se gestiona en la página y en el backend.
   return NextResponse.next();
 }
 

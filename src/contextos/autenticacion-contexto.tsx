@@ -34,6 +34,17 @@ export interface ContextoAutenticacionTipo {
 const INTERVALO_RENOVACION_MS = 20 * 60 * 1000; // 20 minutos
 const COOKIE_SESION = "bumand_sesion";
 
+function esRutaPublicaSinSesion(ruta: string): boolean {
+  return (
+    ruta === "/inicio-sesion" ||
+    ruta.startsWith("/inicio-sesion/") ||
+    ruta === "/evaluar-mentor" ||
+    ruta.startsWith("/evaluar-mentor/") ||
+    ruta === "/acerca-de-nosotros" ||
+    ruta.startsWith("/acerca-de-nosotros/")
+  );
+}
+
 function establecerCookieSesion() {
   if (typeof document !== "undefined") {
     document.cookie = `${COOKIE_SESION}=1; path=/; max-age=604800; SameSite=Lax`;
@@ -169,7 +180,7 @@ export function ProveedorAutenticacion({ children }: { children: ReactNode }) {
           })();
         }
       } else {
-        if (typeof window !== "undefined" && window.location.pathname !== "/inicio-sesion") {
+        if (typeof window !== "undefined" && !esRutaPublicaSinSesion(window.location.pathname)) {
           const ruta_actual = `${window.location.pathname}${window.location.search}`;
           enrutador.push(
             ruta_actual && ruta_actual !== "/"
@@ -181,7 +192,7 @@ export function ProveedorAutenticacion({ children }: { children: ReactNode }) {
     } catch {
       localStorage.removeItem("bumand_token");
       localStorage.removeItem("bumand_usuario");
-      if (typeof window !== "undefined" && window.location.pathname !== "/inicio-sesion") {
+      if (typeof window !== "undefined" && !esRutaPublicaSinSesion(window.location.pathname)) {
         const ruta_actual = `${window.location.pathname}${window.location.search}`;
         enrutador.push(
           ruta_actual && ruta_actual !== "/"

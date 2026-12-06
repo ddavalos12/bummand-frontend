@@ -3,6 +3,8 @@ import { CODIGOS_ERROR } from "./errores";
 export interface OpcionesPeticion extends RequestInit {
   reintentos?: number;
   tiempo_espera_ms?: number;
+  omitir_manejo_401?: boolean;
+  omitir_autenticacion?: boolean;
 }
 
 export class ErrorApi extends Error {
@@ -68,7 +70,11 @@ export class ClienteApi {
           detail: { mensaje },
         })
       );
-      if (window.location.pathname !== "/inicio-sesion") {
+      const es_ruta_publica =
+        window.location.pathname === "/inicio-sesion" ||
+        window.location.pathname === "/evaluar-mentor" ||
+        window.location.pathname.startsWith("/evaluar-mentor/");
+      if (!es_ruta_publica) {
         const ruta_actual = `${window.location.pathname}${window.location.search}`;
         window.location.href =
           ruta_actual && ruta_actual !== "/"
@@ -131,7 +137,13 @@ export class ClienteApi {
     ruta: string,
     opciones: OpcionesPeticion = {}
   ): Promise<T> {
-    const { reintentos = 1, tiempo_espera_ms = 8000, ...opciones_fetch } = opciones;
+    const {
+      reintentos = 1,
+      tiempo_espera_ms = 8000,
+      omitir_manejo_401 = false,
+      omitir_autenticacion = false,
+      ...opciones_fetch
+    } = opciones;
     const ruta_limpia = this.normalizarRuta(ruta);
     const url_completa = `${this.url_base}${ruta_limpia}`;
 
@@ -140,7 +152,7 @@ export class ClienteApi {
       encabezados.set("Content-Type", "application/json");
     }
 
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && !omitir_autenticacion) {
       let token = localStorage.getItem("bumand_token");
 
       if (token && token.startsWith("jwt_bumand_auth_") && !ruta_limpia.includes("/autenticacion/inicio-sesion")) {
@@ -213,7 +225,7 @@ export class ClienteApi {
 
         if (!respuesta.ok) {
           const info_error = await this.extraerDetallesError(respuesta);
-          if (respuesta.status === 401) {
+          if (respuesta.status === 401 && !omitir_manejo_401) {
             this.manejarError401("Tu sesión ha expirado o las credenciales no son válidas.");
           }
           throw new ErrorApi(

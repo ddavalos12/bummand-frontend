@@ -127,6 +127,81 @@ export interface SolicitudPasajeVista {
 
 const SOLICITUDES_INICIALES: SolicitudPasajeVista[] = [];
 
+interface TramoDesglosadoVista {
+  tipo_clave: "salida" | "intermedio" | "llegada" | "otro";
+  etiqueta: string;
+  calle?: string;
+  medio?: string;
+  monto: number | null;
+}
+
+function parsearDetalleTramos(detalle_json?: string): TramoDesglosadoVista[] {
+  if (!detalle_json || typeof detalle_json !== "string" || !detalle_json.trim()) {
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(detalle_json);
+    const lista = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as { tramos?: unknown[] }).tramos)
+      ? (parsed as { tramos: unknown[] }).tramos
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as { paradas?: unknown[] }).paradas)
+      ? (parsed as { paradas: unknown[] }).paradas
+      : [];
+
+    if (!Array.isArray(lista) || lista.length === 0) return [];
+
+    return lista
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item, idx) => {
+        const crudo_tipo = String(
+          item.tramo ?? item.tipo ?? item.etapa ?? item.etiqueta ?? ""
+        )
+          .toLowerCase()
+          .trim();
+
+        let tipo_clave: TramoDesglosadoVista["tipo_clave"] = "otro";
+        let etiqueta = `Tramo ${idx + 1}`;
+
+        if (crudo_tipo.includes("salida") || crudo_tipo.includes("origen")) {
+          tipo_clave = "salida";
+          etiqueta = "Salida / Origen";
+        } else if (crudo_tipo.includes("intermedio") || crudo_tipo.includes("transbordo")) {
+          tipo_clave = "intermedio";
+          etiqueta = "Intermedio / Transbordo";
+        } else if (
+          crudo_tipo.includes("llegada") ||
+          crudo_tipo.includes("destino") ||
+          crudo_tipo.includes("oficina")
+        ) {
+          tipo_clave = "llegada";
+          etiqueta = "Llegada / Oficina";
+        } else if (crudo_tipo) {
+          etiqueta = crudo_tipo.charAt(0).toUpperCase() + crudo_tipo.slice(1);
+        }
+
+        const calle_val = item.calle ?? item.ubicacion ?? item.lugar ?? item.parada ?? item.direccion;
+        const calle = typeof calle_val === "string" && calle_val.trim() ? calle_val.trim() : undefined;
+
+        const medio_val =
+          item.medio ?? item.medio_transporte ?? item.nombre ?? item.tarifa_nombre ?? item.descripcion;
+        const medio = typeof medio_val === "string" && medio_val.trim() ? medio_val.trim() : undefined;
+
+        const monto_crudo = item.monto ?? item.tarifa ?? item.precio ?? item.costo ?? item.valor;
+        const monto_num =
+          monto_crudo !== undefined && monto_crudo !== null && monto_crudo !== ""
+            ? Number(monto_crudo)
+            : NaN;
+        const monto = Number.isFinite(monto_num) ? monto_num : null;
+
+        return { tipo_clave, etiqueta, calle, medio, monto };
+      })
+      .filter((t) => Boolean(t.calle || t.medio || t.monto !== null));
+  } catch {
+    return [];
+  }
+}
+
 export function RecorridoEnriquecidoCard({
   recorrido,
   alEliminar,
@@ -138,6 +213,11 @@ export function RecorridoEnriquecidoCard({
     .split(/→|->/)
     .map((s) => s.trim())
     .filter(Boolean);
+
+  const tramos_desglosados = useMemo(
+    () => parsearDetalleTramos(recorrido.detalle_tramos_json),
+    [recorrido.detalle_tramos_json]
+  );
 
   const medio = recorrido.medio_transporte || "Minibús Urbano";
   const medio_lower = medio.toLowerCase();
@@ -238,6 +318,72 @@ export function RecorridoEnriquecidoCard({
           ))}
         </div>
       </div>
+
+      {/* Fila 2.5: Desglose de tarifas por tramo (si existe detalle_tramos_json) */}
+      {tramos_desglosados.length > 0 && (
+        <div className="p-2.5 rounded-xl bg-[#F8FAFC] border border-[#007BBE]/20 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#035683] flex items-center gap-1">
+              <Bus className="w-3 h-3 text-[#007BBE]" />
+              Desglose de Tarifas por Tramo
+            </span>
+            <Badge
+              variant="outline"
+              className="text-[10px] font-mono border-[#00ABBD]/40 bg-[#00ABBD]/10 text-[#00808E] rounded-full px-2 py-0"
+            >
+              {tramos_desglosados.length}{" "}
+              {tramos_desglosados.length === 1 ? "tramo" : "tramos"}
+            </Badge>
+          </div>
+          <div className="space-y-1.5">
+            {tramos_desglosados.map((tramo_item, idx) => (
+              <div
+                key={`${tramo_item.tipo_clave}-${idx}`}
+                className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#E5E7EB] text-[11px]"
+              >
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      tramo_item.tipo_clave === "salida"
+                        ? "bg-[#007BBE]/10 text-[#007BBE]"
+                        : tramo_item.tipo_clave === "intermedio"
+                        ? "bg-[#00ABBD]/15 text-[#00808E]"
+                        : tramo_item.tipo_clave === "llegada"
+                        ? "bg-[#035683]/10 text-[#035683]"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {tramo_item.etiqueta}
+                  </span>
+                  {tramo_item.calle && (
+                    <span className="text-slate-700 font-medium truncate">
+                      {tramo_item.calle}
+                    </span>
+                  )}
+                  {tramo_item.medio && (
+                    <span className="text-[10px] text-slate-500">
+                      · {tramo_item.medio}
+                    </span>
+                  )}
+                </div>
+                {tramo_item.monto !== null && (
+                  <span
+                    className={`font-mono text-[11px] font-bold shrink-0 px-2 py-0.5 rounded-full ${
+                      tramo_item.monto > 0
+                        ? "bg-[#035683]/10 text-[#035683]"
+                        : "bg-slate-100 text-slate-500 font-medium"
+                    }`}
+                  >
+                    {tramo_item.monto > 0
+                      ? `Bs ${tramo_item.monto.toFixed(2)}`
+                      : "Sin tarifa (Bs 0.00)"}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Fila 3: Apoyo realizado */}
       {recorrido.apoyo_realizado && (

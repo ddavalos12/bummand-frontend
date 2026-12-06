@@ -59,9 +59,11 @@ interface FormularioMentorBaseProps {
   becario_id?: number;
   periodo_id?: number;
   nombre_becario?: string;
+  nombre_mentor_inicial?: string;
   unidad_agencia_inicial?: string;
   evaluacion_inicial?: EvaluacionInicialMentor;
   token_qr?: string;
+  qr_validado?: boolean;
   modalidad_llenado?: "perfil_supervisor" | "celular_estudiante";
   solo_lectura?: boolean;
   estado_actual?: "pendiente" | "evaluado" | "aprobado";
@@ -140,9 +142,11 @@ export function FormularioMentorContenido({
   becario_id = 1,
   periodo_id = 2,
   nombre_becario = "Becario",
+  nombre_mentor_inicial,
   unidad_agencia_inicial = "Oficina Central Diaconía IFD - El Alto",
   evaluacion_inicial,
   token_qr,
+  qr_validado = false,
   modalidad_llenado = "perfil_supervisor",
   solo_lectura = false,
   estado_actual = "pendiente",
@@ -154,7 +158,16 @@ export function FormularioMentorContenido({
   alIrAlPanel,
 }: FormularioMentorBaseProps) {
   const { usuario } = usarAutenticacion();
-  const [mentor_nombre, set_mentor_nombre] = useState<string>(usuario?.nombre || "");
+  const rol_normalizado = (usuario?.rol || "").toLowerCase().trim();
+  const sesion_mentor_autorizada =
+    rol_normalizado === "supervisor" ||
+    rol_normalizado === "mentor" ||
+    rol_normalizado === "administrador";
+  const acceso_autorizado = sesion_mentor_autorizada || Boolean(qr_validado);
+
+  const [mentor_nombre, set_mentor_nombre] = useState<string>(
+    nombre_mentor_inicial || usuario?.nombre || ""
+  );
   const [unidad_agencia, set_unidad_agencia] = useState<string>(unidad_agencia_inicial);
   const [semestre_gestion, set_semestre_gestion] = useState<string>("Semestre II · 2026");
   const [fecha_evaluacion, set_fecha_evaluacion] = useState<string>(
@@ -190,16 +203,11 @@ export function FormularioMentorContenido({
   // Carga reactiva de datos si se abre para edición o en página directa
   useEffect(() => {
     if (abierto) {
-      const rol_normalizado = (usuario?.rol || "").toLowerCase().trim();
-      const sesion_mentor_autorizada =
-        rol_normalizado === "supervisor" ||
-        rol_normalizado === "mentor" ||
-        rol_normalizado === "administrador";
-
       if (evaluacion_inicial) {
         set_mentor_nombre(
           evaluacion_inicial.nombre_mentor ||
             evaluacion_inicial.mentor_nombre ||
+            nombre_mentor_inicial ||
             usuario?.nombre ||
             ""
         );
@@ -236,22 +244,22 @@ export function FormularioMentorContenido({
           set_identidad_verificada(true);
         } else {
           set_identidad_verificada(
-            Boolean(evaluacion_inicial.identidad_verificada) || sesion_mentor_autorizada
+            Boolean(evaluacion_inicial.identidad_verificada) || acceso_autorizado
           );
           set_codigo_verificacion("");
         }
       } else {
-        set_mentor_nombre(usuario?.nombre || "");
+        set_mentor_nombre(nombre_mentor_inicial || usuario?.nombre || "");
         set_unidad_agencia(unidad_agencia_inicial);
         set_calificaciones_18(CALIFICACIONES_DEFAULT_18);
         set_respuestas_abiertas(RESPUESTAS_ABIERTAS_DEFAULT);
         set_puntajes_abiertos(PUNTAJES_ABIERTOS_DEFAULT);
-        set_identidad_verificada(sesion_mentor_autorizada);
+        set_identidad_verificada(acceso_autorizado);
         set_codigo_verificacion("");
       }
       set_hay_modificaciones(false);
     }
-  }, [abierto, evaluacion_inicial, unidad_agencia_inicial, usuario]);
+  }, [abierto, evaluacion_inicial, unidad_agencia_inicial, nombre_mentor_inicial, acceso_autorizado, usuario]);
 
   const asignarNotaPregunta = (numero: number, valor: number) => {
     set_hay_modificaciones(true);
@@ -291,33 +299,41 @@ export function FormularioMentorContenido({
   };
 
   const manejarGuardarEvaluacionMentor = async () => {
-    if (!identidad_verificada) {
+    if (!identidad_verificada && !qr_validado) {
       toast.error("Validación de Identidad Obligatoria", {
-        description: "Debe iniciar sesión con su cuenta de Mentor/Supervisor antes de asentar la evaluación.",
+        description: "Debe acceder mediante un código QR válido o con su cuenta de Mentor/Supervisor antes de asentar la evaluación.",
       });
       return;
     }
 
     set_guardando(true);
     try {
-      await clienteApi.post("/api/evaluaciones/receptor/mentor-qr", {
-        becario_id,
-        periodo_id,
-        nombre_mentor: mentor_nombre.trim() || usuario?.nombre || "Mentor Diaconía",
-        unidad_agencia,
-        semestre_gestion,
-        fecha: fecha_evaluacion,
-        calificaciones_1_18: calificaciones_18,
-        pregunta_19_apoyo: respuestas_abiertas[19] || "",
-        puntaje_19: Number((puntajes_abiertos[19] ?? 0).toFixed(2)),
-        pregunta_20_destacado: respuestas_abiertas[20] || "",
-        puntaje_20: Number((puntajes_abiertos[20] ?? 0).toFixed(2)),
-        pregunta_21_sugerencias: respuestas_abiertas[21] || "",
-        puntaje_21: Number((puntajes_abiertos[21] ?? 0).toFixed(2)),
-        modalidad_llenado: "perfil_supervisor",
-        ...(codigo_verificacion.trim() ? { codigo_verificacion: codigo_verificacion.trim() } : {}),
-        ...(token_qr ? { token: token_qr } : {}),
-      });
+      await clienteApi.post(
+        "/api/evaluaciones/receptor/mentor-qr",
+        {
+          becario_id,
+          periodo_id,
+          nombre_mentor:
+            mentor_nombre.trim() || nombre_mentor_inicial || usuario?.nombre || "Mentor Diaconía",
+          unidad_agencia,
+          semestre_gestion,
+          fecha: fecha_evaluacion,
+          calificaciones_1_18: calificaciones_18,
+          pregunta_19_apoyo: respuestas_abiertas[19] || "",
+          puntaje_19: Number((puntajes_abiertos[19] ?? 0).toFixed(2)),
+          pregunta_20_destacado: respuestas_abiertas[20] || "",
+          puntaje_20: Number((puntajes_abiertos[20] ?? 0).toFixed(2)),
+          pregunta_21_sugerencias: respuestas_abiertas[21] || "",
+          puntaje_21: Number((puntajes_abiertos[21] ?? 0).toFixed(2)),
+          modalidad_llenado:
+            qr_validado && !sesion_mentor_autorizada ? "qr_publico" : "perfil_supervisor",
+          ...(codigo_verificacion.trim() ? { codigo_verificacion: codigo_verificacion.trim() } : {}),
+          ...(token_qr ? { token: token_qr } : {}),
+        },
+        {
+          omitir_manejo_401: Boolean(qr_validado || token_qr),
+        }
+      );
 
       toast.success("Evaluación de Mentor asentada exitosamente", {
         description: `Nota Oficial: ${nota_final_sobre_20} / 20 Puntos asignada a ${nombre_becario}.`,
@@ -529,21 +545,34 @@ export function FormularioMentorContenido({
           ) : identidad_verificada ? (
             <div className="p-3.5 bg-emerald-50/70 border border-emerald-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#035683] text-white flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-xl bg-[#035683] text-white flex items-center justify-center shrink-0">
                   <ShieldCheck className="w-4 h-4 text-[#FFB600]" />
                 </div>
                 <div>
                   <h4 className="text-xs font-bold text-[#035683] uppercase tracking-wider">
-                    Sesión Exclusiva de Mentor Autorizada
+                    {qr_validado && !sesion_mentor_autorizada
+                      ? "Acceso Verificado por Código QR Oficial"
+                      : "Sesión Exclusiva de Mentor Autorizada"}
                   </h4>
                   <p className="text-[11px] text-emerald-800">
-                    Autenticado como <strong>{usuario?.nombre || mentor_nombre || "Mentor"}</strong> ({usuario?.rol || "supervisor"}). Los becarios no tienen acceso a este formulario.
+                    {qr_validado && !sesion_mentor_autorizada ? (
+                      <>
+                        Evaluación directa habilitada para{" "}
+                        <strong>{mentor_nombre || nombre_mentor_inicial || "el Mentor asignado"}</strong>{" "}
+                        sin requerir inicio de sesión.
+                      </>
+                    ) : (
+                      <>
+                        Autenticado como <strong>{usuario?.nombre || mentor_nombre || "Mentor"}</strong> (
+                        {usuario?.rol || "supervisor"}). Los becarios no tienen acceso a este formulario.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
-              <Badge className="bg-emerald-600 text-white font-bold text-xs px-3 py-1 gap-1.5 self-start sm:self-auto">
+              <Badge className="bg-emerald-600 text-white font-bold text-xs px-3 py-1 rounded-full gap-1.5 self-start sm:self-auto">
                 <CheckCircle className="w-3.5 h-3.5 text-white" />
-                Mentor Verificado
+                {qr_validado && !sesion_mentor_autorizada ? "QR Verificado" : "Mentor Verificado"}
               </Badge>
             </div>
           ) : (
