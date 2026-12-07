@@ -91,6 +91,9 @@ export interface RegistroRacionRefrigerio {
   becario_encargado: string;
   becario_encargado_1: string;
   becario_encargado_2: string;
+  becario_encargado_1_id?: number | null;
+  becario_encargado_2_id?: number | null;
+  becario_id?: number | null;
   modalidad_preparacion?: ModalidadPreparacionRefrigerio;
   ingredientes_detalle?: InsumoRefrigerio[];
   cantidad_raciones: number;
@@ -148,6 +151,7 @@ export function ControlRefrigerios() {
   const { usuario } = usarAutenticacion();
   const es_admin = usuario?.rol === "administrador";
   const es_supervisor = usuario?.rol === "supervisor" || es_admin;
+  const es_becario = usuario?.rol === "becario";
 
   const {
     confirmarCierreSinCompletar,
@@ -190,6 +194,9 @@ export function ControlRefrigerios() {
               becario_encargado: `${enc_1}${enc_2 ? ` y ${enc_2}` : ""}`,
               becario_encargado_1: enc_1,
               becario_encargado_2: enc_2,
+              becario_encargado_1_id: item.becario_encargado_1_id ?? item.becario_id ?? null,
+              becario_encargado_2_id: item.becario_encargado_2_id ?? null,
+              becario_id: item.becario_id ?? item.becario_encargado_1_id ?? null,
               modalidad_preparacion: item.modalidad_preparacion || "cocina_diaconia",
               cantidad_raciones: Number(item.cantidad_raciones) || 23,
               costo_unitario_bs: Number(item.costo_unitario_bs) || 5.0,
@@ -222,6 +229,16 @@ export function ControlRefrigerios() {
   }, [registros_servidor]);
   const [busqueda, set_busqueda] = useState("");
   const [modal_nuevo_abierto, set_modal_nuevo_abierto] = useState(false);
+  const [modo_admin_modal, set_modo_admin_modal] = useState<"designar" | "contingencia">("designar");
+  const [modal_rendir_abierto, set_modal_rendir_abierto] = useState(false);
+  const [item_para_rendir, set_item_para_rendir] = useState<RegistroRacionRefrigerio | null>(null);
+  const [rendir_menu, set_rendir_menu] = useState("");
+  const [rendir_raciones, set_rendir_raciones] = useState("23");
+  const [rendir_costo_total, set_rendir_costo_total] = useState("115.00");
+  const [rendir_sede, set_rendir_sede] = useState("Oficina Central Diaconía IFD - El Alto");
+  const [rendir_bloque, set_rendir_bloque] = useState("Bloque B (Auditorio)");
+  const [rendir_observaciones, set_rendir_observaciones] = useState("");
+  const [enviando_rendicion, set_enviando_rendicion] = useState(false);
   const [modal_devolucion_abierto, set_modal_devolucion_abierto] = useState(false);
   const [item_para_devolucion, set_item_para_devolucion] =
     useState<RegistroRacionRefrigerio | null>(null);
@@ -370,15 +387,133 @@ export function ControlRefrigerios() {
       tiene_cambios_refrigerio,
       () => {
         resetearFormularioRefrigerio();
+        set_modo_admin_modal("designar");
         set_modal_nuevo_abierto(false);
       },
-      "Registro de Refrigerios"
+      "Designación de Refrigerios"
     );
   };
 
-  // Guardar nuevo registro de entrega de raciones de refrigerio
+  const abrirModalRendirTurno = (item: RegistroRacionRefrigerio) => {
+    set_item_para_rendir(item);
+    const es_pendiente_inicial = item.estado_reposicion === "sorteado_programado" && Number(item.costo_total_bs) <= 0;
+    const raciones_ref = item.cantidad_raciones > 0 ? item.cantidad_raciones : cantidad_raciones_base;
+    set_rendir_menu(es_pendiente_inicial ? "" : item.evento_o_jornada);
+    set_rendir_raciones(String(raciones_ref));
+    set_rendir_costo_total(
+      es_pendiente_inicial
+        ? (raciones_ref * COSTO_OFICIAL_RACION_BS).toFixed(2)
+        : Number(item.costo_total_bs || raciones_ref * COSTO_OFICIAL_RACION_BS).toFixed(2)
+    );
+    set_rendir_sede(item.sede_nombre || "Oficina Central Diaconía IFD - El Alto");
+    set_rendir_bloque(item.bloque || "Bloque B (Auditorio)");
+    set_rendir_observaciones(es_pendiente_inicial ? "" : item.observaciones || "");
+    set_modal_rendir_abierto(true);
+  };
+
+  const manejarRendirTurnoDupla = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!item_para_rendir) return;
+
+    const cant = parseInt(rendir_raciones, 10);
+    const costo_t_raw = parseFloat(rendir_costo_total.replace(",", "."));
+    if (!rendir_menu.trim()) {
+      toast.error("Menú requerido", {
+        description: "Describe el menú o alimento preparado/adquirido para este viernes.",
+      });
+      return;
+    }
+    if (!Number.isFinite(cant) || cant < 1) {
+      toast.error("Cantidad de raciones inválida", {
+        description: "Ingresa una cantidad entera mayor o igual a 1.",
+      });
+      return;
+    }
+    if (!Number.isFinite(costo_t_raw) || costo_t_raw <= 0) {
+      toast.error("Costo total inválido", {
+        description: "Ingresa el monto total real gastado mayor a Bs 0.00.",
+      });
+      return;
+    }
+
+    const costo_t = Number(costo_t_raw.toFixed(2));
+    try {
+      set_enviando_rendicion(true);
+      await clienteApi.patch(`/api/refrigerios/${item_para_rendir.id}/rendir`, {
+        descripcion: rendir_menu.trim(),
+        cantidad_raciones: cant,
+        costo_total_bs: costo_t,
+        sede_nombre: rendir_sede,
+        bloque: rendir_bloque,
+        observaciones: rendir_observaciones.trim() || undefined,
+      });
+
+      set_modal_rendir_abierto(false);
+      set_item_para_rendir(null);
+      toast.success("Rendición registrada exitosamente", {
+        description: `Se registró el descargo de la dupla por Bs ${costo_t.toFixed(2)} para reembolso al 100%.`,
+      });
+      await invalidar();
+    } catch (error) {
+      toast.error("No se pudo registrar la rendición", {
+        description:
+          error instanceof Error
+            ? error.message
+            : "Solo los becarios de la dupla designada pueden rendir este viernes.",
+      });
+    } finally {
+      set_enviando_rendicion(false);
+    }
+  };
+
+  // Guardar designación de dupla (flujo normal) o registro excepcional por administración
   const manejarGuardarRefrigerio = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (nuevo_encargado_1 === nuevo_encargado_2) {
+      toast.error("Selecciona dos becarios distintos", {
+        id: "refrigerio-dupla-repetida",
+        description: "La dupla encargada debe estar conformada por dos personas diferentes.",
+      });
+      return;
+    }
+
+    const enc_1_id = mapa_becario_ids[nuevo_encargado_1];
+    const enc_2_id = mapa_becario_ids[nuevo_encargado_2];
+
+    if (modo_admin_modal === "designar") {
+      if (!enc_1_id || !enc_2_id) {
+        toast.error("No se pudo identificar el ID de la dupla seleccionada", {
+          description: "Recarga la página para sincronizar el padrón de becarios.",
+        });
+        return;
+      }
+
+      try {
+        await clienteApi.post("/api/refrigerios/designar-dupla", {
+          fecha: nueva_fecha,
+          becario_encargado_1_id: enc_1_id,
+          becario_encargado_2_id: enc_2_id,
+          descripcion: nuevo_evento.trim() || undefined,
+          sede: [nueva_sede, nuevo_bloque].filter(Boolean).join(" - "),
+          observaciones: nuevas_observaciones.trim() || undefined,
+          cantidad_raciones: raciones_calculadas > 0 ? raciones_calculadas : undefined,
+        });
+
+        resetearFormularioRefrigerio();
+        set_modo_admin_modal("designar");
+        set_modal_nuevo_abierto(false);
+        toast.success(`Dupla designada para el ${nueva_fecha}.`, {
+          description: `Solo ${nuevo_encargado_1} y ${nuevo_encargado_2} podrán registrar y rendir este refrigerio.`,
+        });
+        await invalidar();
+      } catch (error) {
+        toast.error("No se pudo designar la dupla del refrigerio", {
+          description: error instanceof Error ? error.message : "Intente nuevamente.",
+        });
+      }
+      return;
+    }
 
     const cant = parseInt(nueva_cantidad, 10);
     const costo_t_raw = parseFloat(nuevo_costo_total.replace(",", "."));
@@ -410,13 +545,12 @@ export function ControlRefrigerios() {
         costo_unitario_bs: precio_u,
         costo_total_bs: costo_t,
         presupuesto_referencial_bs: presupuesto_ref,
-        responsable_id: usuario?.id || 1,
         responsable_entrega: nuevo_responsable_entrega.trim() || "Coordinación General BUMAND",
         observaciones: nuevas_observaciones.trim() || undefined,
         sede_nombre: nueva_sede,
         bloque: nuevo_bloque,
-        becario_encargado_1_id: mapa_becario_ids[nuevo_encargado_1],
-        becario_encargado_2_id: mapa_becario_ids[nuevo_encargado_2],
+        becario_encargado_1_id: enc_1_id,
+        becario_encargado_2_id: enc_2_id,
         becario_encargado_1_nombre: nuevo_encargado_1,
         becario_encargado_2_nombre: nuevo_encargado_2,
         becario_nombre: `${nuevo_encargado_1} y ${nuevo_encargado_2}`,
@@ -424,9 +558,10 @@ export function ControlRefrigerios() {
       });
 
       resetearFormularioRefrigerio();
+      set_modo_admin_modal("designar");
       set_modal_nuevo_abierto(false);
-      toast.success(`Rendición de refrigerio registrada para ${cant} raciones.`, {
-        description: `Dupla: ${nuevo_encargado_1} y ${nuevo_encargado_2}. Costo total: Bs ${costo_t.toFixed(2)}.`,
+      toast.success(`Rendición directa registrada para ${cant} raciones.`, {
+        description: `Atribuido a la dupla: ${nuevo_encargado_1} y ${nuevo_encargado_2}. Costo total: Bs ${costo_t.toFixed(2)}.`,
       });
       await invalidar();
     } catch (error) {
@@ -481,6 +616,16 @@ export function ControlRefrigerios() {
       return;
     }
 
+    const receptor_id =
+      becario_receptor_elegido === item_para_devolucion.becario_encargado_1
+        ? item_para_devolucion.becario_encargado_1_id || mapa_becario_ids[becario_receptor_elegido]
+        : item_para_devolucion.becario_encargado_2_id || mapa_becario_ids[becario_receptor_elegido];
+
+    if (!receptor_id) {
+      toast.error("No se pudo resolver el ID del becario receptor.");
+      return;
+    }
+
     const nombre_admin = usuario?.nombre || "Administración Central";
     const fecha_actual = obtenerHoyLaPaz();
 
@@ -488,13 +633,16 @@ export function ControlRefrigerios() {
       await clienteApi.patch(
         `/api/refrigerios/${item_para_devolucion.id}/aprobar-administracion`,
         {
+          becario_receptor_devolucion_id: receptor_id,
           becario_receptor_devolucion_nombre: becario_receptor_elegido,
-          monto_devolucion_bs: item_para_devolucion.costo_total_bs,
           administrador_nombre: nombre_admin,
         }
       );
-    } catch {
-      // Fallback local
+    } catch (error) {
+      toast.error("No se pudo aprobar la devolución en base de datos", {
+        description: error instanceof Error ? error.message : "Intente nuevamente.",
+      });
+      return;
     }
 
     set_registros((prev) =>
@@ -597,18 +745,53 @@ export function ControlRefrigerios() {
     });
   };
 
-  // Detectar si el usuario actual es uno de los 2 encargados de este viernes
-  const refrigerio_vigente = registros[0];
-  const es_encargado_este_viernes =
-    Boolean(usuario?.nombre) &&
-    registros.length > 0 &&
-    (refrigerio_vigente?.becario_encargado_1 === usuario?.nombre ||
-      refrigerio_vigente?.becario_encargado_2 === usuario?.nombre);
+  // Detectar si el becario autenticado es uno de los 2 encargados asignados en algún viernes activo
+  const coincideBecario = (r: RegistroRacionRefrigerio) => {
+    if (!usuario) return false;
+    const id_becario_usuario = usuario.becario_id ? Number(usuario.becario_id) : null;
+    if (id_becario_usuario) {
+      if (
+        Number(r.becario_encargado_1_id) === id_becario_usuario ||
+        Number(r.becario_encargado_2_id) === id_becario_usuario ||
+        Number(r.becario_id) === id_becario_usuario
+      ) {
+        return true;
+      }
+    }
+    const nombre_u = usuario.nombre?.trim().toLowerCase();
+    return (
+      Boolean(nombre_u) &&
+      (r.becario_encargado_1.trim().toLowerCase() === nombre_u ||
+        r.becario_encargado_2.trim().toLowerCase() === nombre_u)
+    );
+  };
 
-  const companero_dupla =
-    refrigerio_vigente?.becario_encargado_1 === usuario?.nombre
-      ? refrigerio_vigente?.becario_encargado_2
-      : refrigerio_vigente?.becario_encargado_1 || "Compañero Asignado";
+  const mis_turnos_becario = es_becario ? registros.filter(coincideBecario) : [];
+  const estados_prioridad = ["sorteado_programado", "rendido_pendiente", "revisado_supervisor"];
+  const refrigerio_vigente =
+    estados_prioridad
+      .map((estado) => mis_turnos_becario.find((r) => r.estado_reposicion === estado))
+      .find(Boolean) ?? mis_turnos_becario[0];
+
+  const es_encargado_este_viernes = Boolean(es_becario && refrigerio_vigente);
+
+  const es_encargado_uno = (() => {
+    if (!refrigerio_vigente || !usuario) return true;
+    const id_becario_usuario = usuario.becario_id ? Number(usuario.becario_id) : null;
+    if (id_becario_usuario && refrigerio_vigente.becario_encargado_1_id) {
+      return Number(refrigerio_vigente.becario_encargado_1_id) === id_becario_usuario;
+    }
+    return (
+      refrigerio_vigente.becario_encargado_1.trim().toLowerCase() ===
+      usuario.nombre?.trim().toLowerCase()
+    );
+  })();
+
+  const companero_dupla = refrigerio_vigente
+    ? es_encargado_uno
+      ? refrigerio_vigente.becario_encargado_2 || "Compañero Asignado"
+      : refrigerio_vigente.becario_encargado_1 || "Compañero Asignado"
+    : "Compañero Asignado";
 
   // Métricas dinámicas desde base de datos
   const total_raciones = registros.reduce((acc, r) => acc + r.cantidad_raciones, 0);
@@ -669,17 +852,19 @@ export function ControlRefrigerios() {
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
-              <Button
-                onClick={() => {
-                  set_nuevo_encargado_1(usuario?.nombre || BECARIOS_OFICIALES[0]);
-                  set_nuevo_encargado_2(companero_dupla);
-                  set_modal_nuevo_abierto(true);
-                }}
-                className="bg-[#FFB600] hover:bg-[#FFB600]/90 text-[#035683] font-bold text-xs h-10 px-4 rounded-xl shadow-sm gap-2"
-              >
-                <ChefHat className="w-4 h-4 text-[#035683]" />
-                <span>Registrar Raciones de Refrigerio</span>
-              </Button>
+              {refrigerio_vigente && refrigerio_vigente.estado_reposicion !== "aprobado_administracion" && (
+                <Button
+                  onClick={() => abrirModalRendirTurno(refrigerio_vigente)}
+                  className="bg-[#FFB600] hover:bg-[#FFB600]/90 text-[#035683] font-bold text-xs h-10 px-4 rounded-xl shadow-sm gap-2 cursor-pointer"
+                >
+                  <ChefHat className="w-4 h-4 text-[#035683]" />
+                  <span>
+                    {refrigerio_vigente.estado_reposicion === "sorteado_programado"
+                      ? "Registrar Raciones de Refrigerio"
+                      : "Actualizar mi Rendición"}
+                  </span>
+                </Button>
+              )}
             </div>
           </div>
         </div>
@@ -701,9 +886,9 @@ export function ControlRefrigerios() {
           </p>
         </div>
 
-        {es_admin && (
+        {(es_admin || es_supervisor) && (
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Botón: Registrar Raciones e Ingredientes */}
+            {/* Botón: Designar Dupla / Gestión de Turno */}
             <Dialog
               open={modal_nuevo_abierto}
               onOpenChange={(abierto) => {
@@ -718,7 +903,7 @@ export function ControlRefrigerios() {
                 <div>
                   <BotonJuicy variante="primario" tamaño="md">
                     <Plus className="w-4 h-4" />
-                    <span>Registrar Raciones de Refrigerio</span>
+                    <span>Designar Dupla del Viernes</span>
                   </BotonJuicy>
                 </div>
               </DialogTrigger>
@@ -734,10 +919,16 @@ export function ControlRefrigerios() {
                   <div>
                     <DialogTitle className="text-base font-bold text-[#035683] flex items-center gap-2">
                       <Utensils className="w-5 h-5 text-[#00ABBD]" />
-                      <span>Registrar Raciones de Refrigerio</span>
+                      <span>
+                        {modo_admin_modal === "designar"
+                          ? "Designar Dupla del Viernes"
+                          : "Registro Directo por Contingencia"}
+                      </span>
                     </DialogTitle>
                     <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                      Descargo oficial de la dupla del viernes para devolución íntegra al 100%.
+                      {modo_admin_modal === "designar"
+                        ? "Asigna la dupla encargada del viernes para que solo ellos registren su refrigerio en la app."
+                        : "Registro excepcional atribuido automáticamente a la dupla seleccionada."}
                     </DialogDescription>
                   </div>
                   {/* Botón X de cierre solicitado por el usuario */}
@@ -755,14 +946,41 @@ export function ControlRefrigerios() {
 
                 <form onSubmit={manejarGuardarRefrigerio} className="flex flex-col flex-1 min-h-0 overflow-hidden">
                   <DialogBody className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0 bg-white">
-                    {/* Recuadro informativo destacado de Presupuesto Oficial */}
+                    <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 border border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => set_modo_admin_modal("designar")}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          modo_admin_modal === "designar"
+                            ? "bg-white text-[#035683] shadow-xs"
+                            : "text-slate-600 hover:text-[#035683]"
+                        }`}
+                      >
+                        Designar Dupla (Recomendado)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => set_modo_admin_modal("contingencia")}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          modo_admin_modal === "contingencia"
+                            ? "bg-white text-[#035683] shadow-xs"
+                            : "text-slate-600 hover:text-[#035683]"
+                        }`}
+                      >
+                        Registro Directo (Contingencia)
+                      </button>
+                    </div>
+
+                    {/* Recuadro informativo */}
                     <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
                       <span className="font-bold flex items-center gap-1 text-[#035683]">
                         <Coins className="w-3.5 h-3.5 text-[#FFB600]" />
-                        Presupuesto Oficial: Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} por persona ({raciones_calculadas} raciones × Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} = Bs {presupuesto_oficial_calculado.toFixed(2)})
+                        Presupuesto Referencial: Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} por persona ({raciones_calculadas} raciones × Bs {COSTO_OFICIAL_RACION_BS.toFixed(2)} = Bs {presupuesto_oficial_calculado.toFixed(2)})
                       </span>
                       <p className="text-[11px] text-slate-600">
-                        Ingresa la cantidad de raciones y el costo total real gastado. El costo unitario se calcula automáticamente al rendir el descargo para la devolución íntegra del 100%.
+                        {modo_admin_modal === "designar"
+                          ? "Al designar a los dos becarios, únicamente ellos verán el turno activo y podrán registrar su menú e insumos desde la web o la app móvil. Administración no figura como registrante."
+                          : "El registro queda atribuido directamente a los dos becarios de la dupla para su control contable y reembolso del 100%."}
                       </p>
                     </div>
 
@@ -835,7 +1053,8 @@ export function ControlRefrigerios() {
                     </div>
                   </div>
 
-                  {/* Fila 3: Cantidad de Raciones, Costo Total real y Costo Unitario auto-calculado */}
+                  {/* Fila 3: Cantidad de Raciones y Costo Total (solo en registro de contingencia) */}
+                  {modo_admin_modal === "contingencia" && (
                   <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] space-y-2.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-[#035683]">Cálculo de Raciones y Costo Unitario</span>
@@ -887,6 +1106,7 @@ export function ControlRefrigerios() {
                       </div>
                     </div>
                   </div>
+                  )}
 
                   {/* Fila 4: Sede Institucional y Bloque */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -958,9 +1178,9 @@ export function ControlRefrigerios() {
                   </Button>
                   <Button
                     type="submit"
-                    className="bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-xl text-xs h-9 shadow-sm"
+                    className="bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-xl text-xs h-9 shadow-sm cursor-pointer"
                   >
-                    Guardar Rendición
+                    {modo_admin_modal === "designar" ? "Confirmar Designación de Dupla" : "Guardar Rendición"}
                   </Button>
                 </DialogFooter>
               </form>
@@ -973,58 +1193,62 @@ export function ControlRefrigerios() {
       {/* ============================================================== */}
       {/* BARRA DE AUDITORÍA: INTERVALO DE FECHAS Y EXTRACCIÓN PDF       */}
       {/* ============================================================== */}
-      <div className="p-4 bg-white rounded-2xl border border-[#E5E7EB] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#00ABBD]" />
-            <span className="text-xs font-bold text-[#035683] uppercase tracking-wider">
-              Contabilidad de Refrigerios:
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-muted-foreground font-medium">Desde:</span>
-            <SeleccionadorFecha
-              valorString={fecha_inicio_auditoria}
-              alCambiarString={(val) => set_fecha_inicio_auditoria(val)}
-              className="h-8 text-xs border-[#E5E7EB] w-36"
-            />
-            <span className="text-[11px] text-muted-foreground font-medium">Hasta:</span>
-            <SeleccionadorFecha
-              valorString={fecha_fin_auditoria}
-              alCambiarString={(val) => set_fecha_fin_auditoria(val)}
-              className="h-8 text-xs border-[#E5E7EB] w-36"
-            />
-          </div>
-        </div>
+      {(es_admin || es_supervisor) && (
+        <>
+          <div className="p-4 bg-white rounded-2xl border border-[#E5E7EB] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#00ABBD]" />
+                <span className="text-xs font-bold text-[#035683] uppercase tracking-wider">
+                  Contabilidad de Refrigerios:
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-muted-foreground font-medium">Desde:</span>
+                <SeleccionadorFecha
+                  valorString={fecha_inicio_auditoria}
+                  alCambiarString={(val) => set_fecha_inicio_auditoria(val)}
+                  className="h-8 text-xs border-[#E5E7EB] w-36"
+                />
+                <span className="text-[11px] text-muted-foreground font-medium">Hasta:</span>
+                <SeleccionadorFecha
+                  valorString={fecha_fin_auditoria}
+                  alCambiarString={(val) => set_fecha_fin_auditoria(val)}
+                  className="h-8 text-xs border-[#E5E7EB] w-36"
+                />
+              </div>
+            </div>
 
-        <Button
-          size="sm"
-          disabled={descargando_pdf_auditoria}
-          onClick={manejarDescargarPdfAuditoria}
-          className="h-9 px-3.5 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold text-xs rounded-xl shadow-xs gap-1.5 shrink-0"
-        >
-          {descargando_pdf_auditoria ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFB600]" />
-          ) : (
-            <Printer className="w-3.5 h-3.5 text-[#FFB600]" />
-          )}
-          <span>Extraer Reporte PDF para Contabilidad</span>
-        </Button>
-      </div>
+            <Button
+              size="sm"
+              disabled={descargando_pdf_auditoria}
+              onClick={manejarDescargarPdfAuditoria}
+              className="h-9 px-3.5 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold text-xs rounded-xl shadow-xs gap-1.5 shrink-0"
+            >
+              {descargando_pdf_auditoria ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFB600]" />
+              ) : (
+                <Printer className="w-3.5 h-3.5 text-[#FFB600]" />
+              )}
+              <span>Extraer Reporte PDF para Contabilidad</span>
+            </Button>
+          </div>
 
-      <SelectorPlanillaDonacion
-        tipo_disponible="refrigerio"
-        fecha_inicio={fecha_inicio_auditoria}
-        fecha_fin={fecha_fin_auditoria}
-        al_cambiar_fechas={(ini, fin) => {
-          set_fecha_inicio_auditoria(ini);
-          set_fecha_fin_auditoria(fin);
-        }}
-        mostrar_selector_periodo={false}
-        titulo="Planilla Donación Refrigerio BUMAN-D"
-        subtitulo="Emite la planilla oficial para Contabilidad (Sin firma de becarios) o Archivo del Área (Con firma de becarios) con las fechas activas y los 2 firmantes."
-        etiqueta_insignia="PLANILLA OFICIAL · REFRIGERIOS"
-      />
+          <SelectorPlanillaDonacion
+            tipo_disponible="refrigerio"
+            fecha_inicio={fecha_inicio_auditoria}
+            fecha_fin={fecha_fin_auditoria}
+            al_cambiar_fechas={(ini, fin) => {
+              set_fecha_inicio_auditoria(ini);
+              set_fecha_fin_auditoria(fin);
+            }}
+            mostrar_selector_periodo={false}
+            titulo="Planilla Donación Refrigerio BUMAN-D"
+            subtitulo="Emite la planilla oficial para Contabilidad (Sin firma de becarios) o Archivo del Área (Con firma de becarios) con las fechas activas y los 2 firmantes."
+            etiqueta_insignia="PLANILLA OFICIAL · REFRIGERIOS"
+          />
+        </>
+      )}
 
       {/* ============================================================== */}
       {/* TARJETAS DE MÉTRICAS EJECUTIVAS DE REFRIGERIOS                 */}
@@ -1117,6 +1341,21 @@ export function ControlRefrigerios() {
         </CardHeader>
         <CardContent className="p-0">
           <div className="divide-y divide-[#E5E7EB]/50">
+            {registros_filtrados.length === 0 && (
+              <div className="p-8 text-center space-y-2">
+                <Users className="w-8 h-8 mx-auto text-[#00ABBD]/70" />
+                <p className="text-sm font-bold text-[#035683]">
+                  {es_becario
+                    ? "Aún no tienes turnos asignados en Refrigerios"
+                    : "No se encontraron registros de refrigerios"}
+                </p>
+                <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                  {es_becario
+                    ? "Solo los dos becarios de la dupla designada para un viernes pueden visualizar y registrar el refrigerio correspondiente a su turno."
+                    : "Designa una dupla de becarios para habilitar el registro de raciones del próximo viernes."}
+                </p>
+              </div>
+            )}
             {registros_filtrados.map((item) => (
               <div
                 key={item.id}
@@ -1196,6 +1435,22 @@ export function ControlRefrigerios() {
 
                   {/* Acciones de Flujo */}
                   <div className="flex items-center gap-1.5">
+                    {/* Botón Flujo: Registrar / Editar Rendición (exclusivo dupla asignada o Admin/Mentor) */}
+                    {item.estado_reposicion !== "aprobado_administracion" &&
+                      (es_admin || es_supervisor || coincideBecario(item)) && (
+                        <Button
+                          size="sm"
+                          onClick={() => abrirModalRendirTurno(item)}
+                          className="h-8 px-2.5 text-xs bg-[#007BBE] hover:bg-[#035683] text-white rounded-lg font-bold flex items-center gap-1 shadow-xs cursor-pointer"
+                          title="Registrar o actualizar menú, raciones y costo del refrigerio"
+                        >
+                          <ChefHat className="w-3.5 h-3.5" />
+                          <span>
+                            {item.estado_reposicion === "sorteado_programado" ? "Rendir Turno" : "Editar"}
+                          </span>
+                        </Button>
+                      )}
+
                     {/* Botón Flujo: Aprobar Devolución 100% por Administración */}
                     {es_admin &&
                       item.estado_reposicion !== "aprobado_administracion" && (
@@ -1256,6 +1511,163 @@ export function ControlRefrigerios() {
           </div>
         </CardContent>
       </Card>
+
+      {/* ============================================================== */}
+      {/* DIÁLOGO MODAL: RENDICIÓN EXCLUSIVA DE DUPLA DESIGNADA          */}
+      {/* ============================================================== */}
+      {item_para_rendir && (
+        <Dialog open={modal_rendir_abierto} onOpenChange={set_modal_rendir_abierto}>
+          <DialogContent
+            showCloseButton={false}
+            className="sm:max-w-[580px] max-h-[92vh] flex flex-col p-0 overflow-hidden bg-white border border-[#E5E7EB] rounded-2xl shadow-2xl"
+          >
+            <DialogHeader
+              showCloseButton={false}
+              className="p-5 pb-3 border-b border-[#E5E7EB] bg-[#F8F9FA]"
+            >
+              <DialogTitle className="text-base font-bold text-[#035683] flex items-center gap-2">
+                <ChefHat className="w-5 h-5 text-[#00ABBD]" />
+                <span>Registrar Rendición del Turno Asignado</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground mt-0.5">
+                Completa el menú, raciones y costo real gastado para la dupla del viernes {item_para_rendir.fecha}.
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={manejarRendirTurnoDupla} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+              <DialogBody className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0 bg-white text-xs">
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#035683] flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-[#00ABBD]" />
+                      Dupla Designada (Bloqueada)
+                    </span>
+                    <Badge variant="outline" className="text-[10px] font-mono border-[#00ABBD] text-[#035683]">
+                      {item_para_rendir.fecha}
+                    </Badge>
+                  </div>
+                  <p className="font-semibold text-slate-800">
+                    {item_para_rendir.becario_encargado_1} y {item_para_rendir.becario_encargado_2}
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="rendir-menu" className="text-xs font-semibold text-[#035683]">
+                    Menú o Refrigerio Preparado / Adquirido
+                  </Label>
+                  <Input
+                    id="rendir-menu"
+                    placeholder="Ej. Sándwich de huevo con refresco de linaza"
+                    value={rendir_menu}
+                    onChange={(e) => set_rendir_menu(e.target.value)}
+                    required
+                    className="h-9 text-xs border-[#E5E7EB] rounded-xl"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="rendir-raciones" className="text-xs font-semibold text-[#035683]">
+                      Cantidad Real de Raciones
+                    </Label>
+                    <Input
+                      id="rendir-raciones"
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={rendir_raciones}
+                      onChange={(e) => set_rendir_raciones(e.target.value)}
+                      required
+                      className="h-9 text-xs font-mono border-[#E5E7EB] rounded-xl"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="rendir-costo" className="text-xs font-semibold text-[#035683]">
+                      Costo Total Gastado (Bs) — 100% Reembolso
+                    </Label>
+                    <Input
+                      id="rendir-costo"
+                      type="number"
+                      step="0.01"
+                      min={0.01}
+                      value={rendir_costo_total}
+                      onChange={(e) => set_rendir_costo_total(e.target.value)}
+                      required
+                      className="h-9 text-xs font-mono font-bold text-[#035683] border-[#E5E7EB] rounded-xl"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Sede Institucional</Label>
+                    <Select value={rendir_sede} onValueChange={(val) => val && set_rendir_sede(val)}>
+                      <SelectTrigger className="h-9 text-xs border-[#E5E7EB]">
+                        <SelectValue placeholder="Selecciona una sede" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {(sedes_bd.length > 0
+                          ? sedes_bd
+                          : ["Oficina Central Diaconía IFD - El Alto"]
+                        ).map((nombre_sede) => (
+                          <SelectItem key={nombre_sede} value={nombre_sede}>
+                            {nombre_sede}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Bloque</Label>
+                    <Select value={rendir_bloque} onValueChange={(val) => val && set_rendir_bloque(val)}>
+                      <SelectTrigger className="h-9 text-xs border-[#E5E7EB]">
+                        <SelectValue placeholder="Bloque B (Auditorio)" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="Bloque A (Administración)">Bloque A (Administración)</SelectItem>
+                        <SelectItem value="Bloque B (Auditorio)">Bloque B (Auditorio)</SelectItem>
+                        <SelectItem value="Bloque Único">Bloque Único</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="rendir-obs" className="text-xs font-semibold">
+                    Detalle de Insumos / Observaciones
+                  </Label>
+                  <Textarea
+                    id="rendir-obs"
+                    placeholder="Indica los ingredientes comprados, montos o aclaraciones para reembolso..."
+                    value={rendir_observaciones}
+                    onChange={(e) => set_rendir_observaciones(e.target.value)}
+                    rows={3}
+                    className="text-xs border-[#E5E7EB] rounded-xl resize-none"
+                  />
+                </div>
+              </DialogBody>
+
+              <DialogFooter className="p-4 px-6 border-t border-[#E5E7EB] bg-[#F8F9FA] flex justify-end gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => set_modal_rendir_abierto(false)}
+                  className="rounded-xl text-xs h-9"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={enviando_rendicion}
+                  className="bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-xl text-xs h-9 shadow-sm cursor-pointer"
+                >
+                  {enviando_rendicion ? "Guardando..." : "Guardar Rendición de Dupla"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* ============================================================== */}
       {/* DIÁLOGO MODAL OBLIGATORIO: APROBACIÓN DEVOLUCIÓN 100%          */}

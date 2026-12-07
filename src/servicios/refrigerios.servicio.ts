@@ -62,6 +62,16 @@ export interface PlanillaReposicionRefrigerio {
   desglose_ingredientes?: unknown[];
 }
 
+export interface PeticionDesignarDuplaRefrigerio {
+  fecha: string;
+  becario_encargado_1_id: number;
+  becario_encargado_2_id: number;
+  descripcion?: string;
+  sede?: string;
+  observaciones?: string;
+  cantidad_raciones?: number;
+}
+
 export interface PeticionRendirRefrigerio {
   costo_total: number;
   modalidad_preparacion: ModalidadPreparacion;
@@ -183,10 +193,20 @@ export async function eliminarRefrigerio(
 }
 
 
+/**
+ * Designar dupla de becarios encargada de un viernes (Solo Administradores/Supervisores).
+ */
+export async function designarDuplaRefrigerio(
+  datos: PeticionDesignarDuplaRefrigerio
+): Promise<Refrigerio> {
+  return clienteApi.post<Refrigerio>(RUTAS_API.REFRIGERIOS.DESIGNAR_DUPLA, datos);
+}
+
 export const refrigeriosServicio = {
   obtenerTodos: listarRefrigerios,
   obtenerPorId: obtenerRefrigerioPorId,
   obtenerMiTurno: obtenerMiTurnoRefrigerio,
+  designarDupla: designarDuplaRefrigerio,
   generarPlanillaReposicion,
   rendir: rendirRefrigerio,
   revisarSupervisor: revisarSupervisorRefrigerio,
