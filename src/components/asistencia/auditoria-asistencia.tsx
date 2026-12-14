@@ -20,7 +20,6 @@ import {
   ExternalLink,
   Coins,
   Map,
-  ListChecks,
   Plus,
   Trash2,
   ClipboardCheck,
@@ -41,7 +40,6 @@ import { Label } from "@/components/ui/label";
 import { SeleccionadorFecha } from "@/components/ui/seleccionador-fecha";
 import { SelectorUbicacionGoogleMaps } from "@/components/lugares-practica/selector-ubicacion-google-maps";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -729,21 +727,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
     }
   };
 
-  // Estados para Llamada de Lista en Vivo (Viernes de Formación / Práctica)
-  const [modal_lista_vivo_abierto, set_modal_lista_vivo_abierto] = useState<boolean>(false);
   const [sedes_bd, set_sedes_bd] = useState<string[]>([]);
-  const [lista_llamada_vivo, set_lista_llamada_vivo] = useState<
-    Array<{
-      id: number;
-      nombre: string;
-      carrera: string;
-      sede: string;
-      marco_gps: boolean;
-      hora_gps: string;
-      distancia_m: number;
-      confirmado: boolean;
-    }>
-  >([]);
 
   useEffect(() => {
     clienteApi
@@ -763,28 +747,6 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
       })
       .catch(() => {});
   }, []);
-
-  const alternarConfirmacionPresencial = (id: number) => {
-    set_lista_llamada_vivo((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, confirmado: !item.confirmado } : item))
-    );
-  };
-
-  const confirmarTodosPresencial = () => {
-    set_lista_llamada_vivo((prev) => prev.map((item) => ({ ...item, confirmado: true })));
-    toast.success("Todos los becarios han sido confirmados presencialmente.");
-  };
-
-  const lista_llamada_vivo_filtrada = useMemo(
-    () => filtrarPorMentor(lista_llamada_vivo),
-    [lista_llamada_vivo, filtrarPorMentor]
-  );
-
-  const guardarLlamadaListaVivo = () => {
-    const presentes = lista_llamada_vivo_filtrada.filter((i) => i.confirmado).length;
-    toast.success(`Llamada de lista guardada: ${presentes}/${lista_llamada_vivo_filtrada.length} becarios confirmados presencialmente.`);
-    set_modal_lista_vivo_abierto(false);
-  };
 
   const { datos: registros_servidor, invalidar } = useConsulta<RegistroAuditoriaAsistencia[]>(
     "asistencia_auditoria",
@@ -1161,15 +1123,6 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
               <span>Añadir Asistencia Manual</span>
             </Button>
           )}
-
-          <Button
-            size="sm"
-            onClick={() => set_modal_lista_vivo_abierto(true)}
-            className="h-9 px-3 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <ListChecks className="w-4 h-4 text-[#FFB600]" />
-            <span>Llamada de Lista en Vivo (Viernes)</span>
-          </Button>
 
           <Button
             size="sm"
@@ -2313,111 +2266,6 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
               className="rounded-xl w-full sm:w-auto text-xs font-bold ml-auto"
             >
               Cerrar Detalle de Auditoría
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Modal Interactivo de Llamada de Lista en Vivo (Supervisor / Organizador) */}
-      <Dialog open={modal_lista_vivo_abierto} onOpenChange={set_modal_lista_vivo_abierto}>
-        <DialogContent
-          showCloseButton={false}
-          className="max-w-2xl rounded-2xl p-0 overflow-hidden bg-white border border-[#E5E7EB] shadow-2xl"
-        >
-          <DialogHeader className="p-5 pb-3 border-b border-[#E5E7EB] bg-[#F8F9FA]">
-            <div className="flex items-center justify-between">
-              <div>
-                <DialogTitle className="flex items-center gap-2 text-[#035683] text-base">
-                  <ListChecks className="w-5 h-5 text-[#00ABBD]" />
-                  Llamada de Lista en Vivo (Viernes de Formación / Práctica)
-                </DialogTitle>
-                <CardDescription className="text-xs text-muted-foreground">
-                  Confirmación presencial ágil para mentores de becarios que ya marcaron por geocerca.
-                </CardDescription>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={confirmarTodosPresencial}
-                className="h-8 px-2.5 text-xs border-[#00ABBD] text-[#035683] rounded-lg font-bold"
-              >
-                Confirmar Todos
-              </Button>
-            </div>
-          </DialogHeader>
-
-          <div className="p-5 space-y-3 max-h-[60vh] overflow-y-auto">
-            {lista_llamada_vivo_filtrada.length === 0 ? (
-              <div className="text-center py-8 text-xs text-muted-foreground">
-                No tienes becarios designados pendientes en la llamada de lista actual.
-              </div>
-            ) : (
-              lista_llamada_vivo_filtrada.map((becario) => (
-              <div
-                key={becario.id}
-                className="p-3.5 rounded-xl border border-[#E5E7EB] bg-slate-50/60 flex items-center justify-between gap-4 hover:bg-slate-100/70 transition-colors"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-xs text-[#035683]">{becario.nombre}</span>
-                    <Badge variant="outline" className="text-[10px] font-mono border-[#E5E7EB]">
-                      {becario.carrera}
-                    </Badge>
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground font-mono">
-                    <span>{becario.sede}</span>
-                    <span>·</span>
-                    {becario.marco_gps ? (
-                      <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                        GPS: {becario.hora_gps} ({becario.distancia_m}m)
-                      </span>
-                    ) : (
-                      <span className="text-amber-700 font-semibold flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-amber-600" />
-                        Sin marcación GPS
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <Label
-                    htmlFor={`switch-lista-${becario.id}`}
-                    className={`text-xs font-bold cursor-pointer ${
-                      becario.confirmado ? "text-emerald-700" : "text-muted-foreground"
-                    }`}
-                  >
-                    {becario.confirmado ? "Presente" : "Pendiente"}
-                  </Label>
-                  <Switch
-                    id={`switch-lista-${becario.id}`}
-                    checked={becario.confirmado}
-                    onCheckedChange={() => alternarConfirmacionPresencial(becario.id)}
-                  />
-                </div>
-              </div>
-              ))
-            )}
-          </div>
-
-          <DialogFooter className="p-4 border-t border-[#E5E7EB] bg-[#F8F9FA] flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => set_modal_lista_vivo_abierto(false)}
-              className="rounded-xl text-xs"
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={guardarLlamadaListaVivo}
-              className="bg-[#035683] hover:bg-[#035683]/90 text-white rounded-xl text-xs font-bold shadow-sm"
-            >
-              Guardar Llamada de Lista
             </Button>
           </DialogFooter>
         </DialogContent>

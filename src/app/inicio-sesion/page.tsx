@@ -355,7 +355,7 @@ export default function PaginaInicioSesion() {
                 <span>Cuentas Semilla de Demostración</span>
                 <span className="text-[10px] font-normal text-muted-foreground">Clic para autocompletar</span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5" id="selector-cuentas-semilla">
+              <div className="grid grid-cols-2 gap-1.5" id="selector-cuentas-semilla">
                 <button
                   type="button"
                   id="btn-semilla-admin"
@@ -381,19 +381,6 @@ export default function PaginaInicioSesion() {
                 >
                   <div className="font-bold">Mentor</div>
                   <div className="text-[9px] text-muted-foreground truncate">angel.ali@...</div>
-                </button>
-                <button
-                  type="button"
-                  id="btn-semilla-becario"
-                  onClick={() => {
-                    set_correo("ddavalosq@fcpn.edu.bo");
-                    set_contrasena("Bumand2026!");
-                    set_mostrar_contrasena(true);
-                  }}
-                  className="p-1.5 text-center rounded-lg border border-[#FFB600]/30 bg-[#FFB600]/10 hover:bg-[#FFB600]/20 text-[10px] font-medium text-[#B8860B] transition-colors cursor-pointer"
-                >
-                  <div className="font-bold">Becario</div>
-                  <div className="text-[9px] text-muted-foreground truncate">ddavalosq@...</div>
                 </button>
               </div>
             </div>
