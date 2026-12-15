@@ -25,6 +25,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { clienteApi } from "@/lib/cliente-api";
+import { resolverUrlArchivo, esArchivoImagen, esArchivoPdf } from "@/lib/archivos";
 import { useConsulta } from "@/hooks/useConsulta";
 import { useTiempoReal } from "@/hooks/useTiempoReal";
 import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
@@ -98,8 +99,6 @@ export interface JustificacionIncidencia {
   supervisor_id?: number | null;
   created_at: string;
 }
-
-const MUESTRA_RECETA_MEDICA_SVG = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400" fill="none"><rect width="600" height="400" rx="16" fill="%23FFFFFF" stroke="%23CBD5E1" stroke-width="2"/><rect x="24" y="24" width="552" height="60" rx="8" fill="%23F0FDF4" stroke="%2386EFAC"/><text x="44" y="52" fill="%23166534" font-family="sans-serif" font-size="16" font-weight="bold">CAJA NACIONAL DE SALUD · SEGURO UNIVERSITARIO SSU</text><text x="44" y="70" fill="%2315803D" font-family="sans-serif" font-size="12">CERTIFICADO Y RECETA MÉDICA OFICIAL - ATENCIÓN ODONTOLÓGICA DE URGENCIA</text><line x1="24" y1="104" x2="576" y2="104" stroke="%23E2E8F0" stroke-width="1.5"/><text x="44" y="135" fill="%23334155" font-family="sans-serif" font-size="13" font-weight="bold">PACIENTE:</text><text x="130" y="135" fill="%230F172A" font-family="sans-serif" font-size="13">Nilda Amalia Churata Paye</text><text x="360" y="135" fill="%23334155" font-family="sans-serif" font-size="13" font-weight="bold">FECHA:</text><text x="430" y="135" fill="%230F172A" font-family="sans-serif" font-size="13">06/10/2026</text><text x="44" y="170" fill="%23334155" font-family="sans-serif" font-size="13" font-weight="bold">DIAGNÓSTICO:</text><text x="160" y="170" fill="%230F172A" font-family="sans-serif" font-size="13">Pulpitis irreversible aguda pieza 3.8. Exodoncia de urgencia.</text><text x="44" y="205" fill="%23334155" font-family="sans-serif" font-size="13" font-weight="bold">PRESCRIPCIÓN:</text><text x="160" y="205" fill="%230F172A" font-family="sans-serif" font-size="13">Amoxicilina 500mg c/8h + Ketorolaco 10mg SL. Reposo 24 horas.</text><rect x="44" y="240" width="512" height="70" rx="8" fill="%23F8FAFC" stroke="%23E2E8F0"/><text x="60" y="268" fill="%23475569" font-family="sans-serif" font-size="11">Sello y Validación Médica:</text><text x="60" y="288" fill="%23035683" font-family="sans-serif" font-size="12" font-weight="bold">Dra. Paola Meneses Vargas · Matrícula Profesional N° 4598-LP</text><circle cx="500" cy="275" r="24" fill="%23DC2626" fill-opacity="0.1" stroke="%23DC2626" stroke-dasharray="3 3"/><text x="480" y="280" fill="%23DC2626" font-family="sans-serif" font-size="11" font-weight="bold">VALIDADO</text></svg>`;
 
 const BECARIOS_OFICIALES = [
   { id: 1, nombre: "Adai Belen Huayta Cardozo", carrera: "Estadística", sede: "Oficina Central Bloque A" },
@@ -198,10 +197,22 @@ export function BandejaJustificaciones() {
   const [archivo_prueba_url, set_archivo_prueba_url] = useState("");
   const [nombre_archivo_prueba, set_nombre_archivo_prueba] = useState("");
   const [tipo_mime_archivo, set_tipo_mime_archivo] = useState("");
+  const [archivo_seleccionado, set_archivo_seleccionado] = useState<File | null>(null);
+  const [enviando_justificacion, set_enviando_justificacion] = useState(false);
+  const [url_imagen_fallida, set_url_imagen_fallida] = useState<string | null>(null);
 
   const manejarCambioArchivo = (e: React.ChangeEvent<HTMLInputElement>) => {
     const archivo = e.target.files?.[0];
     if (!archivo) return;
+
+    if (archivo.size > 15 * 1024 * 1024) {
+      toast.error("Archivo demasiado grande", {
+        description: "El comprobante no debe superar los 15 MB.",
+      });
+      return;
+    }
+
+    set_archivo_seleccionado(archivo);
     set_nombre_archivo_prueba(archivo.name);
     set_tipo_mime_archivo(archivo.type);
     const lector = new FileReader();
@@ -219,67 +230,101 @@ export function BandejaJustificaciones() {
       return;
     }
 
-    const becario_actual = !es_becario
-      ? lista_becarios_para_rol.find((b) => b.id === becario_seleccionado_id) ||
-        lista_becarios_para_rol[0] ||
-        lista_becarios[0]
-      : {
-          id: usuario?.becario_id || usuario?.id || 101,
-          nombre: usuario?.nombre || "Becario Institucional",
-          carrera: "Carrera Institucional",
-          sede: "Sede Asignada",
-        };
-
-    const payload = {
-      becario_id: becario_actual.id,
-      tipo_incidencia: nuevo_tipo,
-      fecha_incidencia: nueva_fecha,
-      motivo: nuevo_motivo.trim(),
-      descripcion: nueva_descripcion.trim(),
-      documento_adjunto: nombre_archivo_prueba || undefined,
-      archivo_prueba_url: archivo_prueba_url || undefined,
-      nombre_archivo_prueba: nombre_archivo_prueba || undefined,
-    };
-
-    let id_generado = Date.now();
+    set_enviando_justificacion(true);
+    let url_prueba_final = archivo_prueba_url;
+    let nombre_prueba_final = nombre_archivo_prueba;
 
     try {
-      const resp = await clienteApi.post<any>("/api/justificaciones", payload);
-      if (resp?.id) {
-        id_generado = resp.id;
+      if (archivo_seleccionado) {
+        try {
+          const formulario_archivo = new FormData();
+          formulario_archivo.append("archivo", archivo_seleccionado);
+          const respuesta_subida = await clienteApi.post<{
+            archivo_prueba_url?: string;
+            nombre_archivo_prueba?: string;
+          }>("/api/justificaciones/subir-comprobante", formulario_archivo);
+
+          if (respuesta_subida?.archivo_prueba_url) {
+            url_prueba_final = respuesta_subida.archivo_prueba_url;
+          }
+          if (respuesta_subida?.nombre_archivo_prueba) {
+            nombre_prueba_final = respuesta_subida.nombre_archivo_prueba;
+          }
+        } catch {
+          if (url_prueba_final.length > 1_000_000) {
+            toast.error("No se pudo subir el comprobante", {
+              description: "Intenta nuevamente o adjunta una imagen más liviana.",
+            });
+            set_enviando_justificacion(false);
+            return;
+          }
+        }
       }
-      invalidar();
-    } catch {
-      // Respaldo local si el backend no responde
+
+      const becario_actual = !es_becario
+        ? lista_becarios_para_rol.find((b) => b.id === becario_seleccionado_id) ||
+          lista_becarios_para_rol[0] ||
+          lista_becarios[0]
+        : {
+            id: usuario?.becario_id || usuario?.id || 101,
+            nombre: usuario?.nombre || "Becario Institucional",
+            carrera: "Carrera Institucional",
+            sede: "Sede Asignada",
+          };
+
+      const payload = {
+        becario_id: becario_actual.id,
+        tipo_incidencia: nuevo_tipo,
+        fecha_incidencia: nueva_fecha,
+        motivo: nuevo_motivo.trim(),
+        descripcion: nueva_descripcion.trim(),
+        archivo_prueba_url: url_prueba_final || undefined,
+        nombre_archivo_prueba: nombre_prueba_final || undefined,
+      };
+
+      let id_generado = Date.now();
+
+      try {
+        const resp = await clienteApi.post<any>("/api/justificaciones", payload);
+        if (resp?.id) {
+          id_generado = resp.id;
+        }
+        invalidar();
+      } catch {
+        // Respaldo local si el backend no responde
+      }
+
+      const nueva: JustificacionIncidencia = {
+        id: id_generado,
+        becario_id: becario_actual.id,
+        becario_nombre: becario_actual.nombre,
+        carrera: becario_actual.carrera,
+        sede_nombre: becario_actual.sede,
+        tipo_incidencia: nuevo_tipo,
+        fecha_incidencia: nueva_fecha,
+        motivo: nuevo_motivo.trim(),
+        descripcion: nueva_descripcion.trim(),
+        documento_adjunto: nombre_prueba_final || undefined,
+        archivo_prueba_url: url_prueba_final || undefined,
+        nombre_archivo_prueba: nombre_prueba_final || undefined,
+        estado: "pendiente",
+        created_at: new Date().toISOString().replace("T", " ").substring(0, 16),
+      };
+
+      set_justificaciones_locales([nueva, ...justificaciones_locales]);
+      set_modal_crear_abierto(false);
+      set_nuevo_motivo("");
+      set_nueva_descripcion("");
+      set_archivo_seleccionado(null);
+      set_archivo_prueba_url("");
+      set_nombre_archivo_prueba("");
+      set_tipo_mime_archivo("");
+      toast.success("Permiso / Justificación registrado", {
+        description: "Tu solicitud con prueba justificable ha sido radicada y enviada a la bandeja oficial.",
+      });
+    } finally {
+      set_enviando_justificacion(false);
     }
-
-    const nueva: JustificacionIncidencia = {
-      id: id_generado,
-      becario_id: becario_actual.id,
-      becario_nombre: becario_actual.nombre,
-      carrera: becario_actual.carrera,
-      sede_nombre: becario_actual.sede,
-      tipo_incidencia: nuevo_tipo,
-      fecha_incidencia: nueva_fecha,
-      motivo: nuevo_motivo.trim(),
-      descripcion: nueva_descripcion.trim(),
-      documento_adjunto: nombre_archivo_prueba || undefined,
-      archivo_prueba_url: archivo_prueba_url || undefined,
-      nombre_archivo_prueba: nombre_archivo_prueba || undefined,
-      estado: "pendiente",
-      created_at: new Date().toISOString().replace("T", " ").substring(0, 16),
-    };
-
-    set_justificaciones_locales([nueva, ...justificaciones_locales]);
-    set_modal_crear_abierto(false);
-    set_nuevo_motivo("");
-    set_nueva_descripcion("");
-    set_archivo_prueba_url("");
-    set_nombre_archivo_prueba("");
-    set_tipo_mime_archivo("");
-    toast.success("Permiso / Justificación registrado", {
-      description: "Tu solicitud con prueba justificable ha sido radicada y enviada a la bandeja oficial.",
-    });
   };
 
   const { datos: justificaciones_servidor, invalidar } = useConsulta<JustificacionIncidencia[]>(
@@ -1089,59 +1134,113 @@ export function BandejaJustificaciones() {
               </div>
 
               {/* Visor Real de Prueba Justificable */}
-              {(justificacion_detalle.archivo_prueba_url || justificacion_detalle.documento_adjunto) && (
-                <div className="space-y-2 pt-2 border-t border-[#E5E7EB]">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-xs text-[#035683] flex items-center gap-1.5">
-                      <ShieldAlert className="w-4 h-4 text-[#00ABBD]" />
-                      Prueba Justificable Adjunta (Inspección de Respaldo)
-                    </span>
-                    <Badge variant="outline" className="text-[10px] font-mono border-emerald-300 text-emerald-700 bg-emerald-50">
-                      Documento Probatorio
-                    </Badge>
-                  </div>
+              {(justificacion_detalle.archivo_prueba_url || justificacion_detalle.documento_adjunto) && (() => {
+                const url_prueba_resuelta = resolverUrlArchivo(justificacion_detalle.archivo_prueba_url);
+                const nombre_prueba =
+                  justificacion_detalle.nombre_archivo_prueba ||
+                  justificacion_detalle.documento_adjunto ||
+                  "Comprobante_Adjunto";
+                const prueba_es_pdf = esArchivoPdf(url_prueba_resuelta, nombre_prueba);
+                const prueba_es_imagen = esArchivoImagen(url_prueba_resuelta, nombre_prueba);
+                const error_carga_imagen =
+                  Boolean(url_prueba_resuelta) &&
+                  url_imagen_fallida === url_prueba_resuelta;
 
-                  {justificacion_detalle.archivo_prueba_url?.startsWith("data:image/") ||
-                  justificacion_detalle.archivo_prueba_url?.startsWith("http") ||
-                  justificacion_detalle.documento_adjunto?.match(/\.(png|jpe?g|webp|gif|svg)$/i) ? (
-                    <div className="rounded-xl border border-[#E5E7EB] overflow-hidden bg-slate-50 p-2 text-center shadow-inner">
-                      <img
-                        src={justificacion_detalle.archivo_prueba_url || MUESTRA_RECETA_MEDICA_SVG}
-                        alt="Comprobante o Receta Médica"
-                        className="max-h-64 mx-auto rounded-lg object-contain shadow-xs border border-slate-200"
-                      />
-                      <p className="text-[11px] text-muted-foreground mt-2 font-mono">
-                        {justificacion_detalle.nombre_archivo_prueba || justificacion_detalle.documento_adjunto || "Receta_Medica_Oficial.png"}
-                      </p>
+                return (
+                  <div className="space-y-2 pt-2 border-t border-[#E5E7EB]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-xs text-[#035683] flex items-center gap-1.5">
+                        <ShieldAlert className="w-4 h-4 text-[#00ABBD] shrink-0" />
+                        Prueba Justificable Adjunta (Inspección de Respaldo)
+                      </span>
+                      <Badge variant="outline" className="text-[10px] font-mono border-emerald-300 text-emerald-700 bg-emerald-50 shrink-0">
+                        Documento Probatorio
+                      </Badge>
                     </div>
-                  ) : (
-                    <div className="p-4 rounded-xl bg-slate-50 border border-[#E5E7EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-lg bg-[#035683]/10 text-[#035683] flex items-center justify-center shrink-0">
-                          <FileText className="w-5 h-5 text-[#035683]" />
-                        </div>
-                        <div>
-                          <p className="font-bold text-xs text-[#035683]">
-                            {justificacion_detalle.nombre_archivo_prueba || justificacion_detalle.documento_adjunto || "Certificado_Medico.pdf"}
+
+                    {prueba_es_imagen && url_prueba_resuelta && !error_carga_imagen ? (
+                      <div className="rounded-xl border border-[#E5E7EB] overflow-hidden bg-slate-50 p-3 text-center shadow-inner space-y-2.5">
+                        <img
+                          src={url_prueba_resuelta}
+                          alt={nombre_prueba}
+                          onError={() => set_url_imagen_fallida(url_prueba_resuelta)}
+                          className="max-h-64 mx-auto rounded-lg object-contain shadow-xs border border-slate-200 bg-white"
+                        />
+                        <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1">
+                          <p className="text-[11px] text-muted-foreground font-mono break-all text-left">
+                            {nombre_prueba}
                           </p>
-                          <p className="text-[11px] text-muted-foreground">Documento digital firmado y convalidado</p>
+                          <a
+                            href={url_prueba_resuelta}
+                            download={nombre_prueba}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1.5 h-7 px-3 text-[11px] font-semibold rounded-lg bg-[#035683] text-white hover:bg-[#035683]/90 transition-colors shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Abrir / Descargar
+                          </a>
                         </div>
                       </div>
-                      {justificacion_detalle.archivo_prueba_url && (
-                        <a
-                          href={justificacion_detalle.archivo_prueba_url}
-                          download={justificacion_detalle.nombre_archivo_prueba || "comprobante.pdf"}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center h-8 px-3 text-xs font-semibold rounded-lg bg-[#035683] text-white hover:bg-[#035683]/90 transition-colors"
-                        >
-                          Abrir / Descargar
-                        </a>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+                    ) : prueba_es_imagen ? (
+                      <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                            <AlertCircle className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-bold text-xs text-[#035683] break-all">
+                              {nombre_prueba}
+                            </p>
+                            <p className="text-[11px] text-amber-800 mt-0.5">
+                              No se pudo previsualizar la imagen adjunta porque el archivo ya no está disponible en el servidor.
+                            </p>
+                          </div>
+                        </div>
+                        {url_prueba_resuelta && (
+                          <a
+                            href={url_prueba_resuelta}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-lg border border-amber-300 bg-white text-amber-900 hover:bg-amber-100 transition-colors shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Intentar abrir
+                          </a>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-4 rounded-xl bg-slate-50 border border-[#E5E7EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-lg bg-[#035683]/10 text-[#035683] flex items-center justify-center shrink-0">
+                            <FileText className="w-5 h-5 text-[#035683]" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-bold text-xs text-[#035683] break-all">
+                              {nombre_prueba}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {prueba_es_pdf ? "Documento PDF probatorio" : "Documento digital adjunto"}
+                            </p>
+                          </div>
+                        </div>
+                        {url_prueba_resuelta && (
+                          <a
+                            href={url_prueba_resuelta}
+                            download={nombre_prueba}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-lg bg-[#035683] text-white hover:bg-[#035683]/90 transition-colors shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Abrir / Descargar
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </DialogBody>
 
             <DialogFooter className="p-4 px-6 border-t border-[#E5E7EB] bg-[#F8F9FA]/90 shrink-0 mt-auto flex sm:justify-end">
@@ -1301,10 +1400,11 @@ export function BandejaJustificaciones() {
             </Button>
             <Button
               size="sm"
+              disabled={enviando_justificacion}
               onClick={manejarCrearJustificacion}
               className="bg-[#035683] hover:bg-[#035683]/90 text-white rounded-xl font-bold"
             >
-              Radicar Permiso / Justificación
+              {enviando_justificacion ? "Radicando..." : "Radicar Permiso / Justificación"}
             </Button>
           </DialogFooter>
         </DialogContent>

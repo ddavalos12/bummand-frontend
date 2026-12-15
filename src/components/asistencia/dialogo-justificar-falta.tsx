@@ -99,6 +99,7 @@ export function DialogoJustificarFalta({
   // Archivo probatorio
   const [nombre_archivo_prueba, set_nombre_archivo_prueba] = useState<string>("");
   const [archivo_prueba_url, set_archivo_prueba_url] = useState<string>("");
+  const [archivo_seleccionado, set_archivo_seleccionado] = useState<File | null>(null);
   const [tipo_mime_archivo, set_tipo_mime_archivo] = useState<string>("");
   const [tamano_archivo, set_tamano_archivo] = useState<string>("");
   const [enviando, set_enviando] = useState<boolean>(false);
@@ -124,6 +125,7 @@ export function DialogoJustificarFalta({
     set_descripcion_detallada("");
     set_nombre_archivo_prueba("");
     set_archivo_prueba_url("");
+    set_archivo_seleccionado(null);
     set_tipo_mime_archivo("");
     set_tamano_archivo("");
     set_enviando(false);
@@ -133,13 +135,14 @@ export function DialogoJustificarFalta({
     const archivo = e.target.files?.[0];
     if (!archivo) return;
 
-    if (archivo.size > 10 * 1024 * 1024) {
+    if (archivo.size > 15 * 1024 * 1024) {
       toast.error("Archivo demasiado grande", {
-        description: "El comprobante no debe superar los 10 MB.",
+        description: "El comprobante no debe superar los 15 MB.",
       });
       return;
     }
 
+    set_archivo_seleccionado(archivo);
     set_nombre_archivo_prueba(archivo.name);
     set_tipo_mime_archivo(archivo.type);
     set_tamano_archivo((archivo.size / 1024).toFixed(1) + " KB");
@@ -185,6 +188,35 @@ export function DialogoJustificarFalta({
 
     set_enviando(true);
 
+    let url_prueba_final = archivo_prueba_url;
+    let nombre_prueba_final = nombre_archivo_prueba;
+
+    if (archivo_seleccionado) {
+      try {
+        const formulario_archivo = new FormData();
+        formulario_archivo.append("archivo", archivo_seleccionado);
+        const respuesta_subida = await clienteApi.post<{
+          archivo_prueba_url?: string;
+          nombre_archivo_prueba?: string;
+        }>("/api/justificaciones/subir-comprobante", formulario_archivo);
+
+        if (respuesta_subida?.archivo_prueba_url) {
+          url_prueba_final = respuesta_subida.archivo_prueba_url;
+        }
+        if (respuesta_subida?.nombre_archivo_prueba) {
+          nombre_prueba_final = respuesta_subida.nombre_archivo_prueba;
+        }
+      } catch {
+        if (url_prueba_final.length > 1_000_000) {
+          toast.error("No se pudo subir el comprobante", {
+            description: "Intenta nuevamente o adjunta un archivo más liviano.",
+          });
+          set_enviando(false);
+          return;
+        }
+      }
+    }
+
     const payload = {
       becario_id: incidencia?.becario_id || usuario?.becario_id || usuario?.id || 1,
       tipo_incidencia,
@@ -192,9 +224,8 @@ export function DialogoJustificarFalta({
       fecha_incidencia,
       motivo: motivo_resumido.trim(),
       descripcion: descripcion_detallada.trim(),
-      documento_adjunto: nombre_archivo_prueba,
-      nombre_archivo_prueba,
-      archivo_prueba_url,
+      nombre_archivo_prueba: nombre_prueba_final,
+      archivo_prueba_url: url_prueba_final,
     };
 
     try {
