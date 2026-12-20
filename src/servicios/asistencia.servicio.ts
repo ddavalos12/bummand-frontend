@@ -257,21 +257,88 @@ export async function obtenerHorasMensuales(): Promise<
 /**
  * Listar registros de asistencia consolidados con filtros opcionales.
  */
-export async function listarAsistencias(filtros?: {
+export interface FiltrosAsistenciaPaginada {
   becario_id?: number;
   tipo?: string;
+  estado?: string;
+  sede?: string;
+  busqueda?: string;
   fecha_inicio?: string;
   fecha_fin?: string;
-}): Promise<RegistroAsistencia[]> {
+  pagina?: number;
+  limite?: number;
+  desplazamiento?: number;
+}
+
+export interface ResumenAuditoriaAsistenciaApi {
+  total_registros: number;
+  dentro_geocerca: number;
+  alertas_geocerca: number;
+  jornadas_activas: number;
+}
+
+export interface RespuestaAsistenciaPaginadaApi<T = RegistroAsistencia> {
+  registros: T[];
+  total: number;
+  pagina: number;
+  limite: number;
+  total_paginas: number;
+  tiene_mas: boolean;
+  resumen: ResumenAuditoriaAsistenciaApi;
+}
+
+export async function listarAsistencias(
+  filtros?: FiltrosAsistenciaPaginada
+): Promise<RegistroAsistencia[]> {
   const params = new URLSearchParams();
   if (filtros?.becario_id) params.append("becario_id", String(filtros.becario_id));
   if (filtros?.tipo) params.append("tipo", filtros.tipo);
+  if (filtros?.estado) params.append("estado", filtros.estado);
+  if (filtros?.sede) params.append("sede", filtros.sede);
+  if (filtros?.busqueda) params.append("busqueda", filtros.busqueda);
   if (filtros?.fecha_inicio) params.append("fecha_inicio", filtros.fecha_inicio);
   if (filtros?.fecha_fin) params.append("fecha_fin", filtros.fecha_fin);
+  if (filtros?.pagina) params.append("pagina", String(filtros.pagina));
+  if (filtros?.limite) params.append("limite", String(filtros.limite));
+  if (filtros?.desplazamiento !== undefined) {
+    params.append("desplazamiento", String(filtros.desplazamiento));
+  }
 
   const query = params.toString();
   const ruta = query ? `${RUTAS_API.ASISTENCIA.BASE}?${query}` : RUTAS_API.ASISTENCIA.BASE;
   return clienteApi.get<RegistroAsistencia[]>(ruta);
+}
+
+export async function listarAsistenciasPaginadas<T = RegistroAsistencia>(
+  filtros?: FiltrosAsistenciaPaginada
+): Promise<RespuestaAsistenciaPaginadaApi<T>> {
+  const params = new URLSearchParams();
+  if (filtros?.becario_id) params.append("becario_id", String(filtros.becario_id));
+  if (filtros?.tipo && filtros.tipo !== "todos" && filtros.tipo !== "todas") {
+    params.append("tipo", filtros.tipo);
+  }
+  if (filtros?.estado && filtros.estado !== "todos") {
+    params.append("estado", filtros.estado);
+  }
+  if (filtros?.sede && filtros.sede !== "todas") {
+    params.append("sede", filtros.sede);
+  }
+  if (filtros?.busqueda && filtros.busqueda.trim()) {
+    params.append("busqueda", filtros.busqueda.trim());
+  }
+  if (filtros?.fecha_inicio) params.append("fecha_inicio", filtros.fecha_inicio);
+  if (filtros?.fecha_fin) params.append("fecha_fin", filtros.fecha_fin);
+  if (filtros?.pagina) params.append("pagina", String(filtros.pagina));
+  if (filtros?.limite) params.append("limite", String(filtros.limite));
+  if (filtros?.desplazamiento !== undefined) {
+    params.append("desplazamiento", String(filtros.desplazamiento));
+  }
+
+  const query = params.toString();
+  const ruta = query
+    ? `${RUTAS_API.ASISTENCIA.PAGINADO}?${query}`
+    : RUTAS_API.ASISTENCIA.PAGINADO;
+  return clienteApi.get<RespuestaAsistenciaPaginadaApi<T>>(ruta);
 }
 
 // ==========================================

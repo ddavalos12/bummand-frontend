@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   Clock,
   CheckCircle2,
@@ -96,6 +96,10 @@ import {
 import { toast } from "sonner";
 import { descargarPdfConResiliencia } from "@/lib/generador-pdf-cliente";
 import { exportarAuditoriaAsistenciaExcel } from "@/lib/generador-excel-cliente";
+import {
+  listarAsistenciasPaginadas,
+  type ResumenAuditoriaAsistenciaApi,
+} from "@/servicios/asistencia.servicio";
 
 export interface RegistroAuditoriaAsistencia {
   id: number;
@@ -194,6 +198,127 @@ export function calcularHorasTranscurridas(ingreso: string, salida: string): num
 }
 
 const REGISTROS_AUDITORIA_INICIALES: RegistroAuditoriaAsistencia[] = [];
+const TAMANO_PAGINA_AUDITORIA = 50;
+
+function obtenerRangoMesCalendario(mes_iso: string): { inicio: string; fin: string } | null {
+  const coincidencia = /^(\d{4})-(\d{2})$/.exec((mes_iso || "").trim());
+  if (!coincidencia) return null;
+  const ano = Number(coincidencia[1]);
+  const mes = Number(coincidencia[2]);
+  if (mes < 1 || mes > 12) return null;
+  const ultimo_dia = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
+  const mes_pad = String(mes).padStart(2, "0");
+  return {
+    inicio: `${ano}-${mes_pad}-01`,
+    fin: `${ano}-${mes_pad}-${String(ultimo_dia).padStart(2, "0")}`,
+  };
+}
+
+function mapearRegistroAuditoria(item: any): RegistroAuditoriaAsistencia {
+  const becario_match = LISTA_23_BECARIOS_OFICIALES.find(
+    (b) => b.id === item.becario_id || b.id === item.becario?.id
+  );
+  const estado_calculado = (
+    item.estado_aprobacion === "revisado_supervisor"
+      ? "revisado_supervisor"
+      : item.estado_aprobacion === "aprobado_administracion" || item.estado === "convalidado"
+      ? "convalidado"
+      : !item.hora_salida
+      ? "en_curso"
+      : !item.dentro_de_radio
+      ? "fuera_geocerca"
+      : item.dentro_de_horario === false
+      ? "tardanza"
+      : "conforme"
+  ) as RegistroAuditoriaAsistencia["estado"];
+
+  const tipo_actividad_real = (
+    item.tipo ||
+    item.tipo_actividad ||
+    "practicas"
+  ) as NonNullable<RegistroAuditoriaAsistencia["tipo_actividad"]>;
+
+  const fecha_str = item.fecha
+    ? String(item.fecha).split("T")[0]
+    : new Date().toISOString().split("T")[0];
+  const es_viernes_calc =
+    item.es_viernes ??
+    new Date(`${fecha_str}T12:00:00Z`).getUTCDay() === 5;
+  const minutos_retraso = Number(item.minutos_retraso ?? 0);
+  const exime_multa = Boolean(
+    item.exime_multa || estado_calculado === "convalidado"
+  );
+  const monto_multa_bs = exime_multa
+    ? 0
+    : Number(
+        item.monto_multa_bs ??
+          (tipo_actividad_real === "escuela_lideres" &&
+          es_viernes_calc &&
+          minutos_retraso > 0
+            ? calcularMultaEscuelaLideres(minutos_retraso)
+            : 0)
+      );
+
+  const nombre_sede =
+    tipo_actividad_real === "escuela_lideres"
+      ? item.sede_nombre ||
+        item.bloque ||
+        "Escuela de Líderes Diaconales"
+      : tipo_actividad_real === "acciones_servicio"
+      ? item.sede_nombre ||
+        item.bloque ||
+        item.becario?.iglesia?.nombre ||
+        "Acción de Servicio Diaconal"
+      : item.sede_nombre ||
+        item.bloque ||
+        item.becario?.lugar_practica?.nombre ||
+        item.lugar_practica?.nombre ||
+        item.lugar_practica ||
+        "Oficina Central Diaconía IFD - El Alto";
+
+  return {
+    id: item.id,
+    becario_id: item.becario_id,
+    becario_nombre:
+      item.becario?.nombre ||
+      item.becario?.usuario?.nombre ||
+      item.becario_nombre ||
+      becario_match?.nombre ||
+      "Becario Institucional",
+    carrera: item.becario?.carrera || becario_match?.carrera || "Carrera BUMAND",
+    sede_nombre: nombre_sede,
+    fecha: fecha_str,
+    hora_ingreso: item.hora_ingreso || "08:00",
+    hora_salida: item.hora_salida || null,
+    horas_trabajadas: item.horas_trabajadas || null,
+    distancia_ingreso_m: item.distancia_ingreso_m ?? (item.dentro_de_radio ? 35 : 175),
+    dentro_de_radio: item.dentro_de_radio ?? true,
+    dentro_de_horario: item.dentro_de_horario ?? true,
+    estado: estado_calculado,
+    revisado_por_supervisor: Boolean(
+      item.revisado_por_supervisor || item.estado_aprobacion === "revisado_supervisor"
+    ),
+    supervisor_revisor: item.supervisor_revisor || item.supervisor_nombre || null,
+    fecha_revision_supervisor: item.fecha_revision_supervisor
+      ? String(item.fecha_revision_supervisor)
+      : null,
+    convalidado_por: item.convalidado_por || item.administrador_nombre || null,
+    motivo_convalidacion: item.motivo_convalidacion || null,
+    lat_ingreso: item.lat_ingreso,
+    lng_ingreso: item.lng_ingreso,
+    minutos_retraso,
+    monto_multa_bs,
+    es_viernes: es_viernes_calc,
+    es_registro_manual: Boolean(item.es_registro_manual),
+    exime_multa,
+    tipo_actividad: tipo_actividad_real,
+    ci: item.becario?.ci ? String(item.becario.ci) : becario_match?.ci,
+    supervisor_id:
+      item.becario?.supervisor_id ?? item.becario?.supervisor?.id ?? item.supervisor_id ?? null,
+    supervisor_nombre:
+      item.becario?.supervisor?.nombre ?? item.becario?.supervisor?.usuario?.nombre ?? null,
+  };
+}
 
 export function calcularMultaEscuelaLideres(minutos: number): number {
   if (minutos <= 0) return 0;
@@ -271,9 +396,30 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
     REGISTROS_AUDITORIA_INICIALES
   );
   const [termino_busqueda, set_termino_busqueda] = useState("");
+  const [termino_busqueda_diferido, set_termino_busqueda_diferido] = useState("");
   const [filtro_estado, set_filtro_estado] = useState("todos");
   const [filtro_tipo_actividad, set_filtro_tipo_actividad] = useState("todos");
   const [filtro_sede, set_filtro_sede] = useState("todas");
+  const [filtro_periodo_fechas, set_filtro_periodo_fechas] = useState<string>("todas");
+  const [filtro_fecha_inicio, set_filtro_fecha_inicio] = useState<string>("");
+  const [filtro_fecha_fin, set_filtro_fecha_fin] = useState<string>("");
+
+  const [total_registros_servidor, set_total_registros_servidor] = useState<number>(0);
+  const [total_paginas_servidor, set_total_paginas_servidor] = useState<number>(0);
+  const [pagina_actual_auditoria, set_pagina_actual_auditoria] = useState<number>(1);
+  const [tiene_mas_registros, set_tiene_mas_registros] = useState<boolean>(false);
+  const [cargando_registros, set_cargando_registros] = useState<boolean>(true);
+  const [cargando_mas_registros, set_cargando_mas_registros] = useState<boolean>(false);
+  const [resumen_auditoria, set_resumen_auditoria] =
+    useState<ResumenAuditoriaAsistenciaApi | null>(null);
+  const solicitud_auditoria_ref = useRef<number>(0);
+
+  useEffect(() => {
+    const temporizador = setTimeout(() => {
+      set_termino_busqueda_diferido(termino_busqueda.trim());
+    }, 300);
+    return () => clearTimeout(temporizador);
+  }, [termino_busqueda]);
 
   // Sub-vista de Control de Asistencia: En Vivo vs Consolidado Mensual
   const [vista_activa, set_vista_activa] = useState<"en_vivo" | "mensual">("en_vivo");
@@ -748,137 +894,171 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
       .catch(() => {});
   }, []);
 
-  const { datos: registros_servidor, invalidar } = useConsulta<RegistroAuditoriaAsistencia[]>(
-    "asistencia_auditoria",
-    async () => {
+  const cargarPaginaAuditoria = useCallback(
+    async (opciones?: { desplazamiento?: number; anexar?: boolean }) => {
+      const desplazamiento = opciones?.desplazamiento ?? 0;
+      const anexar = Boolean(opciones?.anexar);
+      const id_solicitud = ++solicitud_auditoria_ref.current;
+
+      if (anexar) {
+        set_cargando_mas_registros(true);
+      } else {
+        set_cargando_registros(true);
+      }
+
       try {
-        const respuesta = await clienteApi.get<any[]>("/asistencia?limite=100");
-        if (Array.isArray(respuesta) && respuesta.length > 0) {
-          const mapeados = respuesta.map((item) => {
-            const becario_match = LISTA_23_BECARIOS_OFICIALES.find(
-              (b) => b.id === item.becario_id || b.id === item.becario?.id
-            );
-            const estado_calculado = (
-              item.estado_aprobacion === "revisado_supervisor"
-                ? "revisado_supervisor"
-                : item.estado_aprobacion === "aprobado_administracion" || item.estado === "convalidado"
-                ? "convalidado"
-                : !item.hora_salida
-                ? "en_curso"
-                : !item.dentro_de_radio
-                ? "fuera_geocerca"
-                : !item.dentro_de_horario
-                ? "tardanza"
-                : "conforme"
-            ) as RegistroAuditoriaAsistencia["estado"];
+        const respuesta = await listarAsistenciasPaginadas<any>({
+          desplazamiento,
+          limite: TAMANO_PAGINA_AUDITORIA,
+          tipo: filtro_tipo_actividad,
+          estado: filtro_estado,
+          sede: filtro_sede,
+          busqueda: termino_busqueda_diferido,
+          fecha_inicio: filtro_fecha_inicio || undefined,
+          fecha_fin: filtro_fecha_fin || undefined,
+        });
 
-            const tipo_actividad_real = (
-              item.tipo ||
-              item.tipo_actividad ||
-              "practicas"
-            ) as NonNullable<RegistroAuditoriaAsistencia["tipo_actividad"]>;
+        if (id_solicitud !== solicitud_auditoria_ref.current) return;
 
-            const fecha_str = item.fecha
-              ? String(item.fecha).split("T")[0]
-              : new Date().toISOString().split("T")[0];
-            const es_viernes_calc =
-              item.es_viernes ??
-              new Date(`${fecha_str}T12:00:00Z`).getUTCDay() === 5;
-            const minutos_retraso = Number(item.minutos_retraso ?? 0);
-            const exime_multa = Boolean(
-              item.exime_multa || estado_calculado === "convalidado"
-            );
-            const monto_multa_bs = exime_multa
-              ? 0
-              : Number(
-                  item.monto_multa_bs ??
-                    (tipo_actividad_real === "escuela_lideres" &&
-                    es_viernes_calc &&
-                    minutos_retraso > 0
-                      ? calcularMultaEscuelaLideres(minutos_retraso)
-                      : 0)
-                );
+        const lista_cruda = Array.isArray(respuesta)
+          ? respuesta
+          : Array.isArray(respuesta?.registros)
+          ? respuesta.registros
+          : [];
+        const mapeados = lista_cruda.map(mapearRegistroAuditoria);
 
-            const nombre_sede =
-              tipo_actividad_real === "escuela_lideres"
-                ? item.sede_nombre ||
-                  item.bloque ||
-                  "Escuela de Líderes Diaconales"
-                : tipo_actividad_real === "acciones_servicio"
-                ? item.sede_nombre ||
-                  item.bloque ||
-                  item.becario?.iglesia?.nombre ||
-                  "Acción de Servicio Diaconal"
-                : item.sede_nombre ||
-                  item.bloque ||
-                  item.becario?.lugar_practica?.nombre ||
-                  item.lugar_practica?.nombre ||
-                  item.lugar_practica ||
-                  "Oficina Central Diaconía IFD - El Alto";
-
-            return {
-              id: item.id,
-              becario_id: item.becario_id,
-              becario_nombre:
-                item.becario?.nombre ||
-                item.becario?.usuario?.nombre ||
-                item.becario_nombre ||
-                becario_match?.nombre ||
-                "Becario Institucional",
-              carrera: item.becario?.carrera || becario_match?.carrera || "Carrera BUMAND",
-              sede_nombre: nombre_sede,
-              fecha: fecha_str,
-              hora_ingreso: item.hora_ingreso || "08:00",
-              hora_salida: item.hora_salida || null,
-              horas_trabajadas: item.horas_trabajadas || null,
-              distancia_ingreso_m: item.distancia_ingreso_m ?? (item.dentro_de_radio ? 35 : 175),
-              dentro_de_radio: item.dentro_de_radio ?? true,
-              dentro_de_horario: item.dentro_de_horario ?? true,
-              estado: estado_calculado,
-              revisado_por_supervisor: Boolean(item.revisado_por_supervisor || item.estado_aprobacion === "revisado_supervisor"),
-              supervisor_revisor: item.supervisor_revisor || item.supervisor_nombre || null,
-              fecha_revision_supervisor: item.fecha_revision_supervisor ? String(item.fecha_revision_supervisor) : null,
-              convalidado_por: item.convalidado_por || item.administrador_nombre || null,
-              motivo_convalidacion: item.motivo_convalidacion || null,
-              lat_ingreso: item.lat_ingreso,
-              lng_ingreso: item.lng_ingreso,
-              minutos_retraso,
-              monto_multa_bs,
-              es_viernes: es_viernes_calc,
-              es_registro_manual: Boolean(item.es_registro_manual),
-              exime_multa,
-              tipo_actividad: tipo_actividad_real,
-              ci: item.becario?.ci ? String(item.becario.ci) : becario_match?.ci,
-              supervisor_id: item.becario?.supervisor_id ?? item.becario?.supervisor?.id ?? item.supervisor_id ?? null,
-              supervisor_nombre: item.becario?.supervisor?.nombre ?? item.becario?.supervisor?.usuario?.nombre ?? null,
-            };
+        if (Array.isArray(respuesta)) {
+          set_registros_locales((prev) => {
+            if (!anexar) return mapeados;
+            const ids = new Set(prev.map((r) => r.id));
+            return [...prev, ...mapeados.filter((r) => !ids.has(r.id))];
           });
-          return mapeados;
+          const total_estimado = anexar ? desplazamiento + mapeados.length : mapeados.length;
+          set_total_registros_servidor(total_estimado);
+          set_total_paginas_servidor(
+            Math.max(1, Math.ceil(total_estimado / TAMANO_PAGINA_AUDITORIA))
+          );
+          set_tiene_mas_registros(mapeados.length >= TAMANO_PAGINA_AUDITORIA);
+          set_resumen_auditoria(null);
+          set_pagina_actual_auditoria(
+            Math.floor(desplazamiento / TAMANO_PAGINA_AUDITORIA) + 1
+          );
+          return;
+        }
+
+        const total_real = Number(respuesta?.total ?? mapeados.length);
+        const total_pags = Number(
+          respuesta?.total_paginas ??
+            (total_real > 0 ? Math.ceil(total_real / TAMANO_PAGINA_AUDITORIA) : 0)
+        );
+
+        set_registros_locales((prev) => {
+          if (!anexar) {
+            return mapeados;
+          }
+          const ids = new Set(prev.map((r) => r.id));
+          return [...prev, ...mapeados.filter((r) => !ids.has(r.id))];
+        });
+
+        set_total_registros_servidor(total_real);
+        set_total_paginas_servidor(total_pags);
+        set_pagina_actual_auditoria(
+          Math.floor(desplazamiento / TAMANO_PAGINA_AUDITORIA) + 1
+        );
+        set_tiene_mas_registros(
+          Boolean(respuesta?.tiene_mas) &&
+            desplazamiento + mapeados.length < total_real &&
+            mapeados.length > 0
+        );
+        if (respuesta?.resumen) {
+          set_resumen_auditoria(respuesta.resumen);
         }
       } catch {
-        // En caso de error de red
+        if (id_solicitud !== solicitud_auditoria_ref.current) return;
+        if (!anexar) {
+          set_registros_locales([]);
+          set_total_registros_servidor(0);
+          set_total_paginas_servidor(0);
+          set_tiene_mas_registros(false);
+          set_resumen_auditoria(null);
+        }
+      } finally {
+        if (id_solicitud === solicitud_auditoria_ref.current) {
+          set_cargando_registros(false);
+          set_cargando_mas_registros(false);
+        }
       }
-      return [];
     },
-    { datos_iniciales: REGISTROS_AUDITORIA_INICIALES, revalidar_al_montar: true, tiempo_vida_cache_ms: 0 }
+    [
+      filtro_tipo_actividad,
+      filtro_estado,
+      filtro_sede,
+      termino_busqueda_diferido,
+      filtro_fecha_inicio,
+      filtro_fecha_fin,
+    ]
   );
 
+  const invalidar = useCallback(async () => {
+    await cargarPaginaAuditoria({ desplazamiento: 0, anexar: false });
+  }, [cargarPaginaAuditoria]);
+
+  const manejarCargarFechasAnteriores = useCallback(async () => {
+    if (cargando_mas_registros || cargando_registros || !tiene_mas_registros) return;
+    await cargarPaginaAuditoria({
+      desplazamiento: registros_locales.length,
+      anexar: true,
+    });
+  }, [
+    cargando_mas_registros,
+    cargando_registros,
+    tiene_mas_registros,
+    cargarPaginaAuditoria,
+    registros_locales.length,
+  ]);
+
   useEffect(() => {
-    if (Array.isArray(registros_servidor)) {
-      set_registros_locales(registros_servidor);
+    if (vista_activa === "en_vivo") {
+      cargarPaginaAuditoria({ desplazamiento: 0, anexar: false });
     }
-  }, [registros_servidor]);
+  }, [vista_activa, cargarPaginaAuditoria]);
 
-  const [limite_visible, set_limite_visible] = useState(30);
-  const primer_render_vista_ref = useRef(true);
-
-  useEffect(() => {
-    if (primer_render_vista_ref.current) {
-      primer_render_vista_ref.current = false;
+  const manejarCambioPeriodoFechas = (valor: string) => {
+    set_filtro_periodo_fechas(valor);
+    if (valor === "todas") {
+      set_filtro_fecha_inicio("");
+      set_filtro_fecha_fin("");
       return;
     }
-    invalidar();
-  }, [vista_activa, invalidar]);
+    if (valor === "personalizado") {
+      return;
+    }
+    const rango_mes = obtenerRangoMesCalendario(valor);
+    if (rango_mes) {
+      set_filtro_fecha_inicio(rango_mes.inicio);
+      set_filtro_fecha_fin(rango_mes.fin);
+    }
+  };
+
+  const manejarLimpiarFiltrosLista = () => {
+    set_termino_busqueda("");
+    set_termino_busqueda_diferido("");
+    set_filtro_tipo_actividad("todos");
+    set_filtro_estado("todos");
+    set_filtro_sede("todas");
+    set_filtro_periodo_fechas("todas");
+    set_filtro_fecha_inicio("");
+    set_filtro_fecha_fin("");
+  };
+
+  const tiene_filtros_lista_activos = Boolean(
+    termino_busqueda.trim() ||
+      filtro_tipo_actividad !== "todos" ||
+      filtro_estado !== "todos" ||
+      filtro_sede !== "todas" ||
+      filtro_fecha_inicio ||
+      filtro_fecha_fin
+  );
 
   const registros = useMemo(
     () => filtrarPorMentor(registros_locales),
@@ -891,41 +1071,78 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
     },
   });
 
-  // Métricas
-  const total_registros = registros.length;
-  const dentro_geocerca_total = registros.filter((r) => r.dentro_de_radio).length;
+  // Métricas (priorizan resumen real de todo el histórico filtrado desde el servidor)
+  const total_registros = resumen_auditoria?.total_registros ?? registros.length;
+  const dentro_geocerca_total =
+    resumen_auditoria?.dentro_geocerca ?? registros.filter((r) => r.dentro_de_radio).length;
   const tasa_geocerca =
     total_registros > 0 ? Math.round((dentro_geocerca_total / total_registros) * 100) : 0;
-  const alertas_geocerca = registros.filter(
-    (r) => !r.dentro_de_radio && r.estado !== "convalidado"
-  ).length;
-  const jornadas_activas = registros.filter((r) => !r.hora_salida).length;
+  const alertas_geocerca =
+    resumen_auditoria?.alertas_geocerca ??
+    registros.filter((r) => !r.dentro_de_radio && r.estado !== "convalidado").length;
+  const jornadas_activas =
+    resumen_auditoria?.jornadas_activas ?? registros.filter((r) => !r.hora_salida).length;
 
-  // Filtrado
-  const registros_filtrados = registros.filter((r) => {
-    const coincide_estado =
-      filtro_estado === "todos"
-        ? true
-        : filtro_estado === "alertas"
-        ? !r.dentro_de_radio || r.estado === "tardanza"
-        : r.estado === filtro_estado;
-
-    const coincide_tipo =
-      filtro_tipo_actividad === "todos"
-        ? true
-        : (r.tipo_actividad || "practicas") === filtro_tipo_actividad;
-
-    const coincide_sede = filtro_sede === "todas" ? true : r.sede_nombre === filtro_sede;
-
+  // Filtrado reactivo en cliente (sincronizado con los filtros de servidor)
+  const registros_filtrados = useMemo(() => {
     const texto = termino_busqueda.toLowerCase().trim();
-    const coincide_busqueda =
-      !texto ||
-      (r.becario_nombre || "").toLowerCase().includes(texto) ||
-      (r.carrera || "").toLowerCase().includes(texto) ||
-      (r.sede_nombre || "").toLowerCase().includes(texto);
+    return registros.filter((r) => {
+      const coincide_estado =
+        filtro_estado === "todos"
+          ? true
+          : filtro_estado === "alertas"
+          ? !r.dentro_de_radio || r.estado === "tardanza"
+          : r.estado === filtro_estado;
 
-    return coincide_estado && coincide_tipo && coincide_sede && coincide_busqueda;
-  });
+      const coincide_tipo =
+        filtro_tipo_actividad === "todos"
+          ? true
+          : (r.tipo_actividad || "practicas") === filtro_tipo_actividad;
+
+      const coincide_sede = filtro_sede === "todas" ? true : r.sede_nombre === filtro_sede;
+
+      const coincide_fecha_inicio =
+        !filtro_fecha_inicio || (r.fecha && r.fecha >= filtro_fecha_inicio);
+      const coincide_fecha_fin =
+        !filtro_fecha_fin || (r.fecha && r.fecha <= filtro_fecha_fin);
+
+      const coincide_busqueda =
+        !texto ||
+        (r.becario_nombre || "").toLowerCase().includes(texto) ||
+        (r.carrera || "").toLowerCase().includes(texto) ||
+        (r.sede_nombre || "").toLowerCase().includes(texto) ||
+        (r.ci || "").toLowerCase().includes(texto) ||
+        (r.fecha || "").toLowerCase().includes(texto);
+
+      return (
+        coincide_estado &&
+        coincide_tipo &&
+        coincide_sede &&
+        coincide_fecha_inicio &&
+        coincide_fecha_fin &&
+        coincide_busqueda
+      );
+    });
+  }, [
+    registros,
+    filtro_estado,
+    filtro_tipo_actividad,
+    filtro_sede,
+    filtro_fecha_inicio,
+    filtro_fecha_fin,
+    termino_busqueda,
+  ]);
+
+  const restantes_por_cargar = Math.max(0, total_registros_servidor - registros_locales.length);
+  const rango_fechas_visibles = useMemo(() => {
+    if (registros_filtrados.length === 0) return null;
+    const mas_reciente = registros_filtrados[0]?.fecha;
+    const mas_antigua = registros_filtrados[registros_filtrados.length - 1]?.fecha;
+    if (!mas_reciente || !mas_antigua) return null;
+    return mas_reciente === mas_antigua
+      ? mas_reciente
+      : `${mas_antigua} al ${mas_reciente}`;
+  }, [registros_filtrados]);
 
   const manejarConvalidar = async () => {
     if (!registro_convalidador) return;
@@ -1219,12 +1436,16 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
               className="bg-white border border-[#E5E7EB] rounded-2xl p-5 shadow-xs space-y-2"
             >
               <span className="text-[11px] font-mono font-bold uppercase text-muted-foreground block">
-                Marcaciones Hoy
+                Total Marcaciones
               </span>
               <div className="text-3xl font-bold font-display text-[#035683]">
                 <ContadorRodilloAnimado valor={total_registros} sufijo=" registros" />
               </div>
-              <p className="text-[11px] text-muted-foreground">Todas las sedes institucionales</p>
+              <p className="text-[11px] text-muted-foreground">
+                {filtro_fecha_inicio || filtro_fecha_fin
+                  ? `Periodo filtrado (${filtro_fecha_inicio || "inicio"} a ${filtro_fecha_fin || "hoy"})`
+                  : "Histórico completo de todas las sedes"}
+              </p>
             </TarjetaSpotlight>
 
             {/* KPI 2: Cumplimiento de Geocerca */}
@@ -1270,88 +1491,191 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
             </TarjetaSpotlight>
           </div>
 
-          {/* Barra de Filtros y Búsqueda */}
-          <div className="p-4 bg-white rounded-2xl border border-[#E5E7EB] shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
-            <div className="relative w-full md:w-80">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Buscar por becario, carrera o sede..."
-                value={termino_busqueda}
-                onChange={(e) => set_termino_busqueda(e.target.value)}
-                className="pl-9 text-xs rounded-xl border-[#E5E7EB] h-10 bg-slate-50/50"
-              />
+          {/* Barra de Filtros, Fechas Históricas y Búsqueda */}
+          <div className="p-4 bg-white rounded-2xl border border-[#E5E7EB] shadow-xs space-y-3">
+            <div className="flex flex-col md:flex-row items-center justify-between gap-3">
+              <div className="relative w-full md:w-80">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Buscar por becario, CI, carrera, sede o fecha..."
+                  value={termino_busqueda}
+                  onChange={(e) => set_termino_busqueda(e.target.value)}
+                  className="pl-9 text-xs rounded-xl border-[#E5E7EB] h-10 bg-slate-50/50"
+                />
+              </div>
+
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full md:w-auto overflow-x-auto">
+                {/* Filtro Tipo de Actividad */}
+                <Select value={filtro_tipo_actividad} onValueChange={(val: any) => val && set_filtro_tipo_actividad(val)}>
+                  <SelectTrigger className="text-xs h-10 px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#035683] font-medium min-w-[165px]">
+                    <SelectValue placeholder="Todas las Actividades" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border-[#E5E7EB] z-[100]">
+                    <SelectItem value="todos">Todas las Actividades</SelectItem>
+                    <SelectItem value="practicas">Prácticas</SelectItem>
+                    <SelectItem value="escuela_lideres">Escuela de Líderes</SelectItem>
+                    <SelectItem value="acciones_servicio">Acciones de Servicio</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                {/* Filtro Estado */}
+                <Select value={filtro_estado} onValueChange={(val: any) => val && set_filtro_estado(val)}>
+                  <SelectTrigger className="text-xs h-10 px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#035683] font-medium min-w-[160px]">
+                    <SelectValue placeholder="Todos los Estados" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border-[#E5E7EB] z-[100]">
+                    <SelectItem value="todos">Todos los Estados</SelectItem>
+                    <SelectItem value="conforme">Conforme WGS84</SelectItem>
+                    <SelectItem value="en_curso">En Jornada</SelectItem>
+                    <SelectItem value="tardanza">Tardanzas</SelectItem>
+                    <SelectItem value="fuera_geocerca">Fuera de Geocerca</SelectItem>
+                    <SelectItem value="convalidado">Convalidados</SelectItem>
+                    <SelectItem value="alertas">Solo Alertas y Observados</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                {/* Filtro Sede */}
+                <Select value={filtro_sede} onValueChange={(val: any) => val && set_filtro_sede(val)}>
+                  <SelectTrigger className="text-xs h-10 px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#035683] font-medium min-w-[180px]">
+                    <SelectValue placeholder="Todas las Sedes" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border-[#E5E7EB] z-[100]">
+                    <SelectItem value="todas">Todas las Sedes</SelectItem>
+                    {(sedes_bd.length > 0
+                      ? sedes_bd
+                      : ["Oficina Central Diaconía IFD - El Alto"]
+                    ).map((nombre_sede) => (
+                      <SelectItem key={nombre_sede} value={nombre_sede}>
+                        {nombre_sede}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto">
-              {/* Filtro Tipo de Actividad */}
-              <Select value={filtro_tipo_actividad} onValueChange={(val: any) => val && set_filtro_tipo_actividad(val)}>
-                <SelectTrigger className="text-xs h-10 px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#035683] font-medium min-w-[165px]">
-                  <SelectValue placeholder="Todas las Actividades" />
-                </SelectTrigger>
-                <SelectContent className="bg-white border-[#E5E7EB] z-[100]">
-                  <SelectItem value="todos">Todas las Actividades</SelectItem>
-                  <SelectItem value="practicas">Prácticas</SelectItem>
-                  <SelectItem value="escuela_lideres">Escuela de Líderes</SelectItem>
-                  <SelectItem value="acciones_servicio">Acciones de Servicio</SelectItem>
-                </SelectContent>
-              </Select>
+            {/* Filtro de Fechas Históricas (Mes rápido o Rango Desde/Hasta) */}
+            <div className="pt-3 border-t border-[#E5E7EB]/70 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#035683] shrink-0">
+                  <Calendar className="w-3.5 h-3.5 text-[#00ABBD]" />
+                  <span>Filtrar por Fecha:</span>
+                </div>
 
-              {/* Filtro Estado */}
-              <Select value={filtro_estado} onValueChange={(val: any) => val && set_filtro_estado(val)}>
-                <SelectTrigger className="text-xs h-10 px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#035683] font-medium min-w-[160px]">
-                  <SelectValue placeholder="Todos los Estados" />
-                </SelectTrigger>
-                <SelectContent className="bg-white border-[#E5E7EB] z-[100]">
-                  <SelectItem value="todos">Todos los Estados</SelectItem>
-                  <SelectItem value="conforme">Conforme WGS84</SelectItem>
-                  <SelectItem value="en_curso">En Jornada</SelectItem>
-                  <SelectItem value="tardanza">Tardanzas</SelectItem>
-                  <SelectItem value="fuera_geocerca">Fuera de Geocerca</SelectItem>
-                  <SelectItem value="convalidado">Convalidados</SelectItem>
-                  <SelectItem value="alertas">Solo Alertas y Observados</SelectItem>
-                </SelectContent>
-              </Select>
+                <Select
+                  value={filtro_periodo_fechas}
+                  onValueChange={(val: any) => val && manejarCambioPeriodoFechas(val)}
+                >
+                  <SelectTrigger className="text-xs h-9 px-3 rounded-xl border border-[#E5E7EB] bg-slate-50/70 text-[#035683] font-semibold min-w-[185px]">
+                    <SelectValue placeholder="Todas las fechas" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border-[#E5E7EB] z-[100]">
+                    <SelectItem value="todas">Todas las fechas (Histórico)</SelectItem>
+                    {opciones_meses_gestion.map((opcion) => (
+                      <SelectItem key={opcion.valor} value={opcion.valor}>
+                        {opcion.etiqueta_larga}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="personalizado">Rango personalizado</SelectItem>
+                  </SelectContent>
+                </Select>
 
-              {/* Filtro Sede */}
-              <Select value={filtro_sede} onValueChange={(val: any) => val && set_filtro_sede(val)}>
-                <SelectTrigger className="text-xs h-10 px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#035683] font-medium min-w-[180px]">
-                  <SelectValue placeholder="Todas las Sedes" />
-                </SelectTrigger>
-                <SelectContent className="bg-white border-[#E5E7EB] z-[100]">
-                  <SelectItem value="todas">Todas las Sedes</SelectItem>
-                  {(sedes_bd.length > 0
-                    ? sedes_bd
-                    : ["Oficina Central Diaconía IFD - El Alto"]
-                  ).map((nombre_sede) => (
-                    <SelectItem key={nombre_sede} value={nombre_sede}>
-                      {nombre_sede}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-muted-foreground font-medium">Desde:</span>
+                    <SeleccionadorFecha
+                      valorString={filtro_fecha_inicio}
+                      alCambiarString={(val) => {
+                        set_filtro_fecha_inicio(val);
+                        set_filtro_periodo_fechas(val || filtro_fecha_fin ? "personalizado" : "todas");
+                        if (val && filtro_fecha_fin && val > filtro_fecha_fin) {
+                          set_filtro_fecha_fin(val);
+                        }
+                      }}
+                      placeholder="Cualquier inicio"
+                      mostrar_boton_limpiar={true}
+                      className="h-9 text-xs border-[#E5E7EB] w-40 rounded-xl"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-muted-foreground font-medium">Hasta:</span>
+                    <SeleccionadorFecha
+                      valorString={filtro_fecha_fin}
+                      alCambiarString={(val) => {
+                        set_filtro_fecha_fin(val);
+                        set_filtro_periodo_fechas(val || filtro_fecha_inicio ? "personalizado" : "todas");
+                        if (val && filtro_fecha_inicio && val < filtro_fecha_inicio) {
+                          set_filtro_fecha_inicio(val);
+                        }
+                      }}
+                      placeholder="Cualquier fin"
+                      mostrar_boton_limpiar={true}
+                      className="h-9 text-xs border-[#E5E7EB] w-40 rounded-xl"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {tiene_filtros_lista_activos && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={manejarLimpiarFiltrosLista}
+                  className="h-9 px-3 rounded-xl border-[#E5E7EB] text-[#035683] hover:bg-slate-100 text-xs font-semibold gap-1.5 self-start lg:self-auto cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5 text-[#00ABBD]" />
+                  <span>Limpiar filtros</span>
+                </Button>
+              )}
             </div>
           </div>
 
           {/* Lista de Registros Auditables */}
           <Card className="border-[#E5E7EB] shadow-sm bg-white rounded-2xl overflow-hidden">
             <CardHeader className="bg-slate-50/60 p-5 border-b border-[#E5E7EB]/60">
-              <div className="flex items-center justify-between">
-                <CardTitle className="text-base font-bold text-[#035683]">
-                  Registros de Asistencia Georreferenciados
-                </CardTitle>
-                <Badge variant="outline" className="border-[#E5E7EB] text-[#035683] font-mono text-xs">
-                  {registros_filtrados.length} Resultados
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-base font-bold text-[#035683]">
+                    Registros de Asistencia Georreferenciados
+                  </CardTitle>
+                  {rango_fechas_visibles && (
+                    <CardDescription className="text-[11px] font-mono text-muted-foreground mt-0.5">
+                      Fechas visibles en pantalla: {rango_fechas_visibles}
+                    </CardDescription>
+                  )}
+                </div>
+                <Badge variant="outline" className="border-[#E5E7EB] text-[#035683] font-mono text-xs self-start sm:self-center">
+                  {total_registros_servidor > registros_filtrados.length
+                    ? `Mostrando ${registros_filtrados.length} de ${total_registros_servidor}`
+                    : `${registros_filtrados.length} Resultados`}
                 </Badge>
               </div>
             </CardHeader>
             <CardContent className="p-0">
-              {registros_filtrados.length === 0 ? (
-                <div className="text-center py-12 text-muted-foreground text-xs">
-                  No se encontraron marcaciones que coincidan con los filtros seleccionados.
+              {cargando_registros && registros_filtrados.length === 0 ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted-foreground text-xs">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#007BBE]" />
+                  <span>Cargando registros de asistencia...</span>
+                </div>
+              ) : registros_filtrados.length === 0 ? (
+                <div className="text-center py-12 text-muted-foreground text-xs space-y-2">
+                  <p>No se encontraron marcaciones que coincidan con los filtros seleccionados.</p>
+                  {tiene_filtros_lista_activos && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={manejarLimpiarFiltrosLista}
+                      className="rounded-xl text-xs text-[#035683] border-[#E5E7EB]"
+                    >
+                      Ver todas las fechas
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <div className="divide-y divide-[#E5E7EB]/50">
-                  {registros_filtrados.slice(0, limite_visible).map((item) => (
+                  {registros_filtrados.map((item) => (
                     <div
                       key={item.id}
                       className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
@@ -1588,17 +1912,39 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                       </div>
                     </div>
                   ))}
-                  {registros_filtrados.length > limite_visible && (
-                    <div className="p-4 flex justify-center bg-slate-50/40">
+                  {tiene_mas_registros ? (
+                    <div className="p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-50/60">
+                      <span className="text-xs font-mono text-muted-foreground">
+                        Mostrando {registros_filtrados.length} de {total_registros_servidor} registros
+                        {total_paginas_servidor > 1
+                          ? ` · Página ${pagina_actual_auditoria} de ${total_paginas_servidor}`
+                          : ""}
+                      </span>
                       <Button
                         type="button"
-                        variant="outline"
                         size="sm"
-                        onClick={() => set_limite_visible((prev) => prev + 30)}
-                        className="border-[#E5E7EB] text-[#035683] hover:bg-slate-100 font-semibold text-xs rounded-xl"
+                        disabled={cargando_mas_registros}
+                        onClick={manejarCargarFechasAnteriores}
+                        className="w-full sm:w-auto h-10 px-5 bg-[#007BBE] hover:bg-[#035683] text-white font-bold text-xs rounded-xl shadow-xs gap-2 cursor-pointer"
                       >
-                        Mostrar más registros ({registros_filtrados.length - limite_visible} restantes)
+                        {cargando_mas_registros ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Cargando fechas anteriores...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Calendar className="w-4 h-4 text-[#FFB600]" />
+                            <span>
+                              Cargar fechas anteriores ({restantes_por_cargar} restantes)
+                            </span>
+                          </>
+                        )}
                       </Button>
+                    </div>
+                  ) : (
+                    <div className="p-3.5 text-center bg-slate-50/40 text-[11px] font-mono text-muted-foreground">
+                      Fin del historial · Se muestran todos los {registros_filtrados.length} registros disponibles
                     </div>
                   )}
                 </div>

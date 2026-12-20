@@ -40,6 +40,7 @@ export const RUTAS_API = {
   },
   ASISTENCIA: {
     BASE: '/asistencia',
+    PAGINADO: '/asistencia/paginado',
     INGRESO: '/asistencia/ingreso',
     SALIDA: '/asistencia/salida',
     CONFIRMAR_ORGANIZADOR: '/asistencia/confirmar-organizador',
