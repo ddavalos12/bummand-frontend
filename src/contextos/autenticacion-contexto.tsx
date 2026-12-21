@@ -10,6 +10,15 @@ export interface CorreoAdicionalUsuario {
   etiqueta?: string | null;
 }
 
+export interface HorarioApoyoSesion {
+  id?: number;
+  dia_semana: number;
+  hora_inicio: string;
+  hora_fin: string;
+  turno?: string | null;
+  activo?: boolean;
+}
+
 export interface Usuario {
   id: number;
   nombre: string;
@@ -18,6 +27,10 @@ export interface Usuario {
   correos_adicionales?: CorreoAdicionalUsuario[];
   rol: "administrador" | "supervisor" | "becario" | string;
   becario_id?: number | null;
+  horario_semanal?: Record<string, string> | null;
+  horarios_apoyo?: HorarioApoyoSesion[];
+  modalidad_pasajes?: string | null;
+  configuracion_pasajes_actividades?: Record<string, string> | null;
 }
 
 export interface ContextoAutenticacionTipo {
@@ -83,9 +96,15 @@ export function ProveedorAutenticacion({ children }: { children: ReactNode }) {
             localStorage.removeItem(clave);
           }
         });
+        Object.keys(sessionStorage).forEach((clave) => {
+          if (clave.startsWith("bumand_recordatorios_")) {
+            sessionStorage.removeItem(clave);
+          }
+        });
       } catch {
         // Ignorar error al limpiar storage
       }
+      window.dispatchEvent(new CustomEvent("bumand:sesion_cerrada"));
       clienteApi.post("/autenticacion/cerrar-sesion", {}).catch(() => {});
     }
     const destino_login =

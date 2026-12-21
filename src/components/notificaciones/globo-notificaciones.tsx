@@ -90,8 +90,32 @@ export function GloboNotificaciones({
   const [abierto, set_abierto] = useState<boolean>(false);
   const [notificaciones, set_notificaciones] = useState<NotificacionItem[]>(NOTIFICACIONES_BASE);
   const [filtro, set_filtro] = useState<"todas" | "pendientes">("todas");
+  const [permiso_navegador, set_permiso_navegador] = useState<string>("unsupported");
 
   const ref_contenedor = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      set_permiso_navegador(Notification.permission);
+    }
+  }, []);
+
+  const solicitarPermisoRecordatorios = async () => {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    try {
+      const resultado = await Notification.requestPermission();
+      set_permiso_navegador(resultado);
+      if (resultado === "granted") {
+        window.dispatchEvent(new CustomEvent("bumand:actualizar_recordatorios"));
+        toast.success("Recordatorios activados", {
+          description:
+            "Te avisaremos 30, 20 y 10 minutos antes de tus asistencias y pasajes.",
+        });
+      }
+    } catch {
+      // Ignorar si el navegador bloquea la solicitud
+    }
+  };
 
   useTiempoReal({
     eventos: {
@@ -372,6 +396,22 @@ export function GloboNotificaciones({
                 No leídas ({conteo_no_leidas})
               </button>
             </div>
+
+            {usuario?.rol?.toLowerCase().trim() === "becario" &&
+              permiso_navegador === "default" && (
+                <div className="px-3 py-2 bg-[#007BBE]/5 border-b border-[#E5E7EB]/60 flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-[#035683] leading-tight">
+                    Activa alertas del navegador (30, 20 y 10 min antes) para asistencia y pasajes.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={solicitarPermisoRecordatorios}
+                    className="shrink-0 px-2.5 py-1 rounded-xl bg-[#007BBE] hover:bg-[#035683] text-white text-[10px] font-semibold transition-colors"
+                  >
+                    Activar
+                  </button>
+                </div>
+              )}
 
             {/* Lista de Notificaciones con Scroll Suave */}
             <div className="max-h-72 overflow-y-auto p-2 space-y-1.5 divide-y divide-slate-100">
