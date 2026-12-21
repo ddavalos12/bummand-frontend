@@ -54,6 +54,8 @@ export interface ModalVisorDocumentoProps {
     nombre_archivo_carnet?: string;
     nombre_archivo_kardex?: string;
     fecha_subida_documentos?: string;
+    supervisor_nombre?: string;
+    supervisor?: { nombre?: string } | null;
   };
 }
 
@@ -227,16 +229,21 @@ export function ModalVisorDocumentoBecario({
     doc.line(20, y_pie, 85, y_pie);
     doc.line(125, y_pie, 190, y_pie);
 
+    const mentor_asignado =
+      becario.supervisor_nombre ||
+      becario.supervisor?.nombre ||
+      "Mentor / Supervisor Asignado";
+
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(...COLOR_PRIMARIO);
-    doc.text("Lic. Angel Javier Ali Paz", 52.5, y_pie + 4, { align: "center" });
+    doc.text(mentor_asignado, 52.5, y_pie + 4, { align: "center" });
     doc.text("Dirección Ejecutiva", 157.5, y_pie + 4, { align: "center" });
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
-    doc.text("Mentor de Becas BUMAND", 52.5, y_pie + 8, { align: "center" });
+    doc.text("MENTOR ASIGNADO BUMAND", 52.5, y_pie + 8, { align: "center" });
     doc.text("Fundación Diaconía FRIF-IFD", 157.5, y_pie + 8, { align: "center" });
 
     doc.setFontSize(7);

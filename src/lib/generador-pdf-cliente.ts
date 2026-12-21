@@ -1,9 +1,11 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import {
+  calcularSegundosEntreHoras,
   formatearDuracionAsistencia,
   formatearHorasDecimalAHhmmss,
   formatearSegundosAHhmmss,
+  NOMBRES_MESES_LARGO,
   obtenerMesActualLaPaz,
   obtenerRangoMes,
   obtenerRangoMesActualLaPaz,
@@ -25,6 +27,43 @@ export interface DatosBecarioPdfCliente {
   carrera: string;
   universidad: string;
   sede: string;
+  supervisor_nombre?: string;
+  horario_practica?: string;
+}
+
+export interface OpcionesFirmaPdfCliente {
+  nombre_izquierda?: string;
+  cargo_izquierda?: string;
+  nombre_derecha?: string;
+  cargo_derecha?: string;
+}
+
+export interface RegistroKardexAsistenciaEntrada {
+  id?: number;
+  fecha: string;
+  tipo?: string;
+  tipo_actividad?: string;
+  hora_ingreso?: string | null;
+  hora_salida?: string | null;
+  hora_gps?: string | null;
+  hora_programada?: string | null;
+  horas_trabajadas?: number | string | null;
+  horas?: number | string | null;
+  minutos_retraso?: number;
+  retraso_min?: number;
+  confirmado_organizador?: boolean;
+  estado?: string;
+}
+
+export interface RegistroKardexAsistenciaProcesado {
+  fecha: string;
+  tipo_actividad: string;
+  hora_inicio: string;
+  hora_fin: string;
+  segundos: number;
+  horas_hms: string;
+  retraso_min: number;
+  estado: string;
 }
 
 export interface RecorridoPdfCliente {
@@ -156,6 +195,280 @@ function extraerListaApi(respuesta: unknown): any[] {
   return [];
 }
 
+const NOMBRES_DIAS_CORTOS_CLIENTE = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"] as const;
+
+export function esActividadReembolsablePasajeCliente(tipo?: string | null): boolean {
+  if (!tipo) return true;
+  const normalizado = String(tipo)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return normalizado !== "escuela lideres" && normalizado !== "escuela de lideres";
+}
+
+export function normalizarPeriodoCliente(valor?: string | null): string {
+  return String(valor || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+export function construirVariantesPeriodoCliente(mes_efectivo: string): Set<string> {
+  const limpio = String(mes_efectivo || "").trim();
+  const match = /^(\d{4})-(\d{1,2})$/.exec(limpio);
+  if (!match) {
+    return new Set([normalizarPeriodoCliente(limpio)].filter(Boolean));
+  }
+  const ano = Number(match[1]);
+  const mes = Number(match[2]);
+  const mes_pad = String(mes).padStart(2, "0");
+  const mes_largo = NOMBRES_MESES_LARGO[mes - 1] || "";
+  const mes_corto = mes_largo.slice(0, 3);
+  return new Set(
+    [
+      `${ano}-${mes_pad}`,
+      `${ano} ${mes_pad}`,
+      `${ano}-${mes}`,
+      `${mes_largo} ${ano}`,
+      `${mes_corto} ${ano}`,
+    ]
+      .map((v) => normalizarPeriodoCliente(v))
+      .filter(Boolean)
+  );
+}
+
+export function formatearHorarioPracticaCliente(
+  horario_semanal?: Record<string, string> | null,
+  horarios_apoyo?: Array<{
+    dia_semana: number;
+    hora_inicio?: string;
+    hora_fin?: string;
+    activo?: boolean;
+  }> | null
+): string {
+  const activos = (horarios_apoyo || [])
+    .filter((h) => h && h.activo !== false && h.hora_inicio && h.hora_fin)
+    .sort((a, b) => Number(a.dia_semana) - Number(b.dia_semana));
+
+  if (activos.length > 0) {
+    return activos
+      .map((h) => {
+        const dia = NOMBRES_DIAS_CORTOS_CLIENTE[Number(h.dia_semana)] || `Día ${h.dia_semana}`;
+        const ini = String(h.hora_inicio).slice(0, 5);
+        const fin = String(h.hora_fin).slice(0, 5);
+        return `${dia} ${ini}-${fin}`;
+      })
+      .join(" · ");
+  }
+
+  if (horario_semanal && typeof horario_semanal === "object") {
+    const orden_dias: Array<{ claves: string[]; etiqueta: string }> = [
+      { claves: ["lun", "lunes"], etiqueta: "Lun" },
+      { claves: ["mar", "martes"], etiqueta: "Mar" },
+      { claves: ["mie", "miercoles", "miércoles"], etiqueta: "Mié" },
+      { claves: ["jue", "jueves"], etiqueta: "Jue" },
+      { claves: ["vie", "viernes"], etiqueta: "Vie" },
+      { claves: ["sab", "sabado", "sábado"], etiqueta: "Sáb" },
+      { claves: ["dom", "domingo"], etiqueta: "Dom" },
+    ];
+    const partes: string[] = [];
+    for (const dia of orden_dias) {
+      let valor: string | undefined;
+      for (const clave of dia.claves) {
+        const candidato = horario_semanal[clave] || horario_semanal[clave.toUpperCase()];
+        if (
+          typeof candidato === "string" &&
+          candidato.trim() &&
+          candidato.trim() !== "-" &&
+          candidato.trim() !== "—"
+        ) {
+          valor = candidato.trim();
+          break;
+        }
+      }
+      if (valor) {
+        partes.push(`${dia.etiqueta} ${valor}`);
+      }
+    }
+    if (partes.length > 0) {
+      return partes.join(" · ");
+    }
+  }
+
+  return "Horario flexible de prácticas (Meta: 9h/sem · 36h/mes)";
+}
+
+export function filtrarRecorridosExpedientePeriodo(
+  solicitudes: any[],
+  mes_efectivo: string,
+  fecha_inicio?: string,
+  fecha_fin?: string
+): RecorridoPdfCliente[] {
+  const rango_periodo = obtenerRangoMes(mes_efectivo);
+  const inicio_efectivo = fecha_inicio || rango_periodo.inicio;
+  const fin_efectivo = fecha_fin || rango_periodo.fin;
+  const variantes_periodo = construirVariantesPeriodoCliente(mes_efectivo);
+  const [ano_str, mes_str] = mes_efectivo.split("-");
+  const ano_num = Number(ano_str);
+  const mes_num = Number(mes_str);
+
+  const ids_vistos = new Set<number>();
+  const recorridos_vivos: RecorridoPdfCliente[] = [];
+
+  for (const sol of solicitudes || []) {
+    const estado_sol = String(sol?.estado || "").trim().toLowerCase();
+    if (estado_sol === "rechazado") continue;
+
+    const periodo_sol_norm = normalizarPeriodoCliente(sol?.periodo);
+    const coincide_periodo_sol =
+      (periodo_sol_norm !== "" && variantes_periodo.has(periodo_sol_norm)) ||
+      (Number(sol?.ano) === ano_num && Number(sol?.mes) === mes_num);
+
+    if (!Array.isArray(sol?.recorridos)) continue;
+
+    for (const r of sol.recorridos) {
+      if (!esActividadReembolsablePasajeCliente(r?.tipo_actividad || r?.tipoActividad)) {
+        continue;
+      }
+      const fecha_r = String(r?.fecha || "").slice(0, 10);
+      const en_rango = Boolean(
+        fecha_r && fecha_r >= inicio_efectivo && fecha_r <= fin_efectivo
+      );
+      if (!coincide_periodo_sol && !en_rango) {
+        continue;
+      }
+      const id_rec = Number(r?.id);
+      if (Number.isFinite(id_rec) && id_rec > 0) {
+        if (ids_vistos.has(id_rec)) continue;
+        ids_vistos.add(id_rec);
+      }
+
+      const costo = Number(r?.costo_pasaje ?? r?.tarifa ?? 0);
+      const subsidio_centavos = Math.round(Math.round(costo * 100) * 80 / 100);
+      recorridos_vivos.push({
+        fecha: fecha_r,
+        origen: sanitizarTextoPdf(r?.origen || "-"),
+        destino: sanitizarTextoPdf(r?.destino || "-"),
+        sentido: r?.sentido || r?.tramo,
+        tipo_transporte: sanitizarTextoPdf(
+          r?.medio_transporte || r?.medioTransporte || r?.tipo_transporte || "Minibús"
+        ),
+        costo_pasaje: costo,
+        monto_reembolso_80: Number(r?.monto_reembolso_80 ?? subsidio_centavos / 100),
+      });
+    }
+  }
+
+  recorridos_vivos.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  return recorridos_vivos;
+}
+
+function formatearTipoActividadCliente(tipo?: string | null): string {
+  const norm = String(tipo || "practicas").trim().toLowerCase();
+  if (norm === "escuela_lideres" || norm.includes("lider")) {
+    return "Escuela de Líderes";
+  }
+  if (norm === "acciones_servicio" || norm.includes("servicio")) {
+    return "Acciones de Servicio";
+  }
+  return "Prácticas";
+}
+
+export function procesarRegistrosKardexAsistencia(
+  registros_raw: RegistroKardexAsistenciaEntrada[] = []
+): {
+  registros: RegistroKardexAsistenciaProcesado[];
+  total_segundos: number;
+  total_horas_hms: string;
+} {
+  const ids_vistos = new Set<number>();
+  const claves_vistas = new Set<string>();
+  const registros: RegistroKardexAsistenciaProcesado[] = [];
+
+  for (const reg of registros_raw) {
+    const id_num = Number(reg?.id);
+    if (Number.isFinite(id_num) && id_num > 0) {
+      if (ids_vistos.has(id_num)) continue;
+      ids_vistos.add(id_num);
+    }
+
+    const fecha = String(reg?.fecha || "").slice(0, 10);
+    const tipo_crudo = String(reg?.tipo || reg?.tipo_actividad || "practicas").trim().toLowerCase();
+    const es_lideres = tipo_crudo === "escuela_lideres" || tipo_crudo.includes("lider");
+    const hora_ingreso_raw = String(reg?.hora_ingreso ?? reg?.hora_gps ?? "").trim();
+    const hora_salida_raw = String(reg?.hora_salida ?? "").trim();
+    const ingreso_valido = hora_ingreso_raw && hora_ingreso_raw !== "-" && hora_ingreso_raw !== "—"
+      ? hora_ingreso_raw
+      : "";
+    const salida_valida = hora_salida_raw && hora_salida_raw !== "-" && hora_salida_raw !== "—" && !hora_salida_raw.toLowerCase().includes("curso")
+      ? hora_salida_raw
+      : "";
+
+    if (fecha && ingreso_valido) {
+      const clave_dedup = `${fecha}|${tipo_crudo}|${ingreso_valido}|${salida_valida}`;
+      if (claves_vistas.has(clave_dedup)) continue;
+      claves_vistas.add(clave_dedup);
+    }
+
+    let segundos = 0;
+    if (es_lideres) {
+      segundos = 0;
+    } else if (ingreso_valido && salida_valida) {
+      segundos = calcularSegundosEntreHoras(ingreso_valido, salida_valida);
+    } else if (ingreso_valido && !salida_valida) {
+      segundos = 0;
+    } else {
+      const horas_respaldo = Number(reg?.horas_trabajadas ?? reg?.horas ?? 0);
+      if (!Number.isNaN(horas_respaldo) && horas_respaldo > 0) {
+        segundos = Math.round(horas_respaldo * 3600);
+      }
+    }
+
+    const retraso_min = Number(reg?.minutos_retraso ?? reg?.retraso_min ?? 0);
+    let estado = reg?.estado ? sanitizarTextoPdf(reg.estado) : "";
+    if (!estado) {
+      if (!es_lideres && ingreso_valido && !salida_valida) {
+        estado = "Sin salida";
+      } else if (retraso_min > 0) {
+        estado = `Tardanza (+${retraso_min}m)`;
+      } else if (reg?.confirmado_organizador) {
+        estado = "Conforme (Confirmado)";
+      } else {
+        estado = "Puntual Conforme";
+      }
+    }
+
+    registros.push({
+      fecha: fecha || "—",
+      tipo_actividad: formatearTipoActividadCliente(reg?.tipo || reg?.tipo_actividad),
+      hora_inicio: ingreso_valido || "—",
+      hora_fin: salida_valida || "—",
+      segundos,
+      horas_hms: formatearSegundosAHhmmss(segundos),
+      retraso_min,
+      estado,
+    });
+  }
+
+  registros.sort((a, b) => {
+    if (a.fecha !== b.fecha) return a.fecha.localeCompare(b.fecha);
+    return a.hora_inicio.localeCompare(b.hora_inicio);
+  });
+
+  const total_segundos = registros.reduce((acc, r) => acc + r.segundos, 0);
+  return {
+    registros,
+    total_segundos,
+    total_horas_hms: formatearSegundosAHhmmss(total_segundos),
+  };
+}
+
 function obtenerLastAutoTableY(doc: jsPDF, respaldo: number): number {
   const autoTableDoc = doc as jsPDF & { lastAutoTable?: { finalY?: number } };
   return autoTableDoc.lastAutoTable?.finalY ?? respaldo;
@@ -216,7 +529,11 @@ function agregarMembreteInstitucional(
 /**
  * Agrega el pie de página institucional y firmas oficiales
  */
-function agregarPiePaginaYFirmas(doc: jsPDF, apaisado = false) {
+function agregarPiePaginaYFirmas(
+  doc: jsPDF,
+  apaisado = false,
+  opciones_firma?: OpcionesFirmaPdfCliente
+) {
   const ancho_pagina = apaisado ? 297 : 210;
   const alto_pagina = apaisado ? 210 : 297;
   const total_paginas = doc.getNumberOfPages();
@@ -230,10 +547,23 @@ function agregarPiePaginaYFirmas(doc: jsPDF, apaisado = false) {
 
   // Bloque de firmas
   const y_firma = alto_pagina - 26;
-  const ancho_linea = apaisado ? 75 : 55;
+  const ancho_linea = apaisado ? 75 : 58;
 
-  // Firma 1: Mentor
-  const x_firma1 = apaisado ? 40 : 25;
+  const nombre_izquierda = sanitizarTextoPdf(
+    opciones_firma?.nombre_izquierda || "Coordinación de Mentoría BUMAND"
+  );
+  const cargo_izquierda = sanitizarTextoPdf(
+    opciones_firma?.cargo_izquierda || "MENTORÍA Y SEGUIMIENTO INSTITUCIONAL"
+  );
+  const nombre_derecha = sanitizarTextoPdf(
+    opciones_firma?.nombre_derecha || "Directiva Diaconía FRIF-IFD"
+  );
+  const cargo_derecha = sanitizarTextoPdf(
+    opciones_firma?.cargo_derecha || "CONFORMIDAD INSTITUCIONAL"
+  );
+
+  // Firma 1: Mentor / Coordinación
+  const x_firma1 = apaisado ? 40 : 23;
   doc.setDrawColor(...COLOR_PRIMARIO);
   doc.setLineWidth(0.5);
   doc.line(x_firma1, y_firma, x_firma1 + ancho_linea, y_firma);
@@ -241,28 +571,32 @@ function agregarPiePaginaYFirmas(doc: jsPDF, apaisado = false) {
   doc.setTextColor(...COLOR_TEXTO_OSCURO);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(7.5);
-  doc.text("Lic. Angel Javier Ali Paz", x_firma1 + ancho_linea / 2, y_firma + 4, {
+  doc.text(nombre_izquierda, x_firma1 + ancho_linea / 2, y_firma + 4, {
     align: "center",
+    maxWidth: ancho_linea + 10,
   });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(6.5);
-  doc.text("MENTOR GENERAL BUMAND", x_firma1 + ancho_linea / 2, y_firma + 7.5, {
+  doc.text(cargo_izquierda, x_firma1 + ancho_linea / 2, y_firma + 7.5, {
     align: "center",
+    maxWidth: ancho_linea + 10,
   });
 
   // Firma 2: Administración / Directiva
-  const x_firma2 = apaisado ? ancho_pagina - 40 - ancho_linea : ancho_pagina - 25 - ancho_linea;
+  const x_firma2 = apaisado ? ancho_pagina - 40 - ancho_linea : ancho_pagina - 23 - ancho_linea;
   doc.line(x_firma2, y_firma, x_firma2 + ancho_linea, y_firma);
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(7.5);
-  doc.text("Directiva Diaconía FRIF-IFD", x_firma2 + ancho_linea / 2, y_firma + 4, {
+  doc.text(nombre_derecha, x_firma2 + ancho_linea / 2, y_firma + 4, {
     align: "center",
+    maxWidth: ancho_linea + 10,
   });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(6.5);
-  doc.text("CONFORMIDAD INSTITUCIONAL", x_firma2 + ancho_linea / 2, y_firma + 7.5, {
+  doc.text(cargo_derecha, x_firma2 + ancho_linea / 2, y_firma + 7.5, {
     align: "center",
+    maxWidth: ancho_linea + 10,
   });
 
   // Franja inferior con número de página y sello de autenticidad
@@ -548,6 +882,7 @@ export function generarPdfFormularioF03(
     carrera?: string;
     iglesia?: string;
     pastor?: string;
+    supervisor_nombre?: string;
     puntaje?: number | string;
     estado?: string;
     observaciones?: string;
@@ -662,7 +997,10 @@ export function generarPdfFormularioF03(
     y_final + 14
   );
 
-  agregarPiePaginaYFirmas(doc, false);
+  agregarPiePaginaYFirmas(doc, false, {
+    nombre_izquierda: datos_vivos?.supervisor_nombre || "Mentor / Supervisor Asignado",
+    cargo_izquierda: "MENTOR ASIGNADO BUMAND",
+  });
   return doc.output("blob");
 }
 
@@ -791,6 +1129,9 @@ export function generarPdfExpedienteRecorridos(
     sede: sanitizarTextoPdf(
       datos_vivos?.becario?.sede || "Oficina Central Diaconía IFD - El Alto"
     ),
+    supervisor_nombre: sanitizarTextoPdf(
+      datos_vivos?.becario?.supervisor_nombre || "Mentor / Supervisor Asignado"
+    ),
   };
 
   agregarMembreteInstitucional(
@@ -801,10 +1142,10 @@ export function generarPdfExpedienteRecorridos(
 
   // Ficha del Estudiante
   doc.setFillColor(...COLOR_GRIS_FONDO);
-  doc.roundedRect(14, 36, 182, 22, 2, 2, "F");
+  doc.roundedRect(14, 36, 182, 26, 2, 2, "F");
   doc.setDrawColor(...COLOR_PRIMARIO);
   doc.setLineWidth(0.3);
-  doc.roundedRect(14, 36, 182, 22, 2, 2, "D");
+  doc.roundedRect(14, 36, 182, 26, 2, 2, "D");
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
@@ -814,14 +1155,17 @@ export function generarPdfExpedienteRecorridos(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7.5);
   doc.setTextColor(...COLOR_TEXTO_OSCURO);
-  doc.text(`C.I.: ${becario.ci} LP · Carrera: ${becario.carrera} (${becario.universidad})`, 18, 47);
+  doc.text(`C.I.: ${becario.ci} · Carrera: ${becario.carrera} (${becario.universidad})`, 18, 47);
   doc.text(`Unidad Asignada: ${becario.sede} · Tarifa Aplicada: Transporte Autorizado (80%)`, 18, 52);
+  doc.text(`Mentor Asignado: ${becario.supervisor_nombre}`, 18, 57);
 
   // Tabla de Recorridos Diarios
   const recorridos = datos_vivos?.recorridos || [];
   const jornadas: string[][] = recorridos.map((r, idx) => {
     const costo = Number(r.costo_pasaje || 0);
-    const subsidio = Number(r.monto_reembolso_80 ?? costo * 0.8);
+    const subsidio = Number(
+      r.monto_reembolso_80 ?? Math.round((Math.round(costo * 100) * 80) / 100) / 100
+    );
     const sentido_etiqueta = r.sentido ? ` (${sanitizarTextoPdf(r.sentido).toUpperCase()})` : "";
     return [
       String(idx + 1),
@@ -836,7 +1180,7 @@ export function generarPdfExpedienteRecorridos(
   });
 
   autoTable(doc, {
-    startY: 62,
+    startY: 66,
     head: [["#", "Fecha", "Tramo y Recorrido Declarado", "Transporte", "Tarifa Oficial", "Subsidio (80%)"]],
     body:
       jornadas.length > 0
@@ -866,15 +1210,21 @@ export function generarPdfExpedienteRecorridos(
     margin: { left: 14, right: 14, bottom: 52 },
   });
 
-  // Resumen Financiero al final
-  const total_gastado = recorridos.reduce((acc, r) => acc + Number(r.costo_pasaje || 0), 0);
-  const total_subsidio = recorridos.reduce(
-    (acc, r) => acc + Number(r.monto_reembolso_80 ?? Number(r.costo_pasaje || 0) * 0.8),
+  // Resumen Financiero al final (en centavos exactos)
+  const total_centavos = recorridos.reduce(
+    (acc, r) => acc + Math.round(Number(r.costo_pasaje || 0) * 100),
     0
   );
+  const subsidio_centavos = Math.round((total_centavos * 80) / 100);
+  const total_gastado = total_centavos / 100;
+  const total_subsidio = subsidio_centavos / 100;
   const liquido_pagable = total_subsidio;
 
-  const y_resumen = Math.min(obtenerLastAutoTableY(doc, 220) + 4, 240);
+  let y_resumen = obtenerLastAutoTableY(doc, 220) + 4;
+  if (y_resumen > 240) {
+    doc.addPage();
+    y_resumen = 20;
+  }
 
   doc.setFillColor(...COLOR_PRIMARIO);
   doc.roundedRect(14, y_resumen, 182, 18, 2, 2, "F");
@@ -889,9 +1239,17 @@ export function generarPdfExpedienteRecorridos(
   doc.text(`LÍQUIDO PAGABLE (NETO RSD): Bs ${liquido_pagable.toFixed(2)}`, 18, y_resumen + 12.5);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(6.5);
-  doc.text("Regla del día 24 verificada · Formulario para Contabilidad y RSD", 132, y_resumen + 12.5);
+  doc.text(
+    "Regla del día 24 verificada · Formulario para Contabilidad y RSD",
+    192,
+    y_resumen + 12.5,
+    { align: "right", maxWidth: 96 }
+  );
 
-  agregarPiePaginaYFirmas(doc, false);
+  agregarPiePaginaYFirmas(doc, false, {
+    nombre_izquierda: becario.supervisor_nombre,
+    cargo_izquierda: "MENTOR ASIGNADO BUMAND",
+  });
   return doc.output("blob");
 }
 
@@ -903,14 +1261,7 @@ export function generarPdfAsistenciaMensual(
   mes = obtenerMesActualLaPaz(),
   datos_vivos?: {
     becario?: Partial<DatosBecarioPdfCliente>;
-    registros?: Array<{
-      fecha: string;
-      hora_programada: string;
-      hora_gps: string;
-      horas: number;
-      retraso_min: number;
-      estado: string;
-    }>;
+    registros?: RegistroKardexAsistenciaEntrada[];
   }
 ): Blob {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -922,20 +1273,27 @@ export function generarPdfAsistenciaMensual(
     sede: sanitizarTextoPdf(
       datos_vivos?.becario?.sede || "Oficina Central Diaconía IFD - El Alto"
     ),
+    supervisor_nombre: sanitizarTextoPdf(
+      datos_vivos?.becario?.supervisor_nombre || "Mentor / Supervisor Asignado"
+    ),
+    horario_practica: sanitizarTextoPdf(
+      datos_vivos?.becario?.horario_practica ||
+        "Horario flexible de prácticas (Meta: 9h/sem · 36h/mes)"
+    ),
   };
 
   agregarMembreteInstitucional(
     doc,
     "KÁRDEX INDIVIDUAL DE ASISTENCIA Y PUNTUALIDAD MENSUAL",
-    `Registro Biométrico y Geocercas WGS84 · Periodo: ${mes}`
+    `Registro de Jornadas, Horas Cumplidas y Geocercas WGS84 · Periodo: ${mes}`
   );
 
   // Ficha
   doc.setFillColor(...COLOR_GRIS_FONDO);
-  doc.roundedRect(14, 36, 182, 20, 2, 2, "F");
+  doc.roundedRect(14, 36, 182, 24, 2, 2, "F");
   doc.setDrawColor(...COLOR_PRIMARIO);
   doc.setLineWidth(0.3);
-  doc.roundedRect(14, 36, 182, 20, 2, 2, "D");
+  doc.roundedRect(14, 36, 182, 24, 2, 2, "D");
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
@@ -946,32 +1304,33 @@ export function generarPdfAsistenciaMensual(
   doc.setFontSize(7.5);
   doc.setTextColor(...COLOR_TEXTO_OSCURO);
   doc.text(`C.I.: ${becario.ci} · Carrera: ${becario.carrera} · Sede: ${becario.sede}`, 18, 47);
-  doc.text("Horario de Práctica: 08:00 a 12:00 (Lunes a Viernes · 4 horas diarias)", 18, 52);
+  doc.text(`Mentor Asignado: ${becario.supervisor_nombre}`, 18, 52);
+  doc.text(`Horario de Práctica: ${becario.horario_practica}`, 18, 57, { maxWidth: 174 });
 
-  const registros = datos_vivos?.registros || [];
-  const filas: string[][] = registros.map((r, idx) => [
+  const procesado = procesarRegistrosKardexAsistencia(datos_vivos?.registros || []);
+  const filas: string[][] = procesado.registros.map((r, idx) => [
     String(idx + 1),
-    String(r.fecha || "").slice(0, 10),
-    sanitizarTextoPdf(r.hora_programada || "08:00:00"),
-    sanitizarTextoPdf(r.hora_gps || "-"),
-    formatearHorasDecimalAHhmmss(Number(r.horas || 0)),
-    r.retraso_min > 0 ? `+${r.retraso_min}m` : "0m",
-    sanitizarTextoPdf(r.estado || "Conforme"),
+    r.fecha,
+    r.tipo_actividad,
+    r.hora_inicio,
+    r.hora_fin,
+    r.horas_hms,
+    r.estado,
   ]);
 
   autoTable(doc, {
-    startY: 60,
-    head: [["#", "Fecha", "Hora Prog.", "Hora GPS", "Horas", "Retraso", "Estado"]],
+    startY: 64,
+    head: [["#", "Fecha", "Tipo / Actividad", "Hora Inicio", "Hora Fin", "Horas Totales", "Estado"]],
     body:
       filas.length > 0
         ? filas
-        : [["-", "-", "-", "-", "00:00:00", "0m", "Sin marcaciones en el periodo"]],
+        : [["-", "—", "—", "—", "—", "00:00:00", "Sin marcaciones en el periodo"]],
     theme: "striped",
     headStyles: {
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 7.5,
+      fontSize: 7.3,
       halign: "center",
     },
     bodyStyles: {
@@ -980,25 +1339,28 @@ export function generarPdfAsistenciaMensual(
       cellPadding: 1.8,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 10 },
-      1: { halign: "center", cellWidth: 26 },
-      2: { halign: "center", cellWidth: 26 },
-      3: { halign: "center", cellWidth: 26 },
-      4: { halign: "center", fontStyle: "bold", cellWidth: 24 },
-      5: { halign: "center", cellWidth: 24 },
-      6: { halign: "center", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 46 },
+      0: { halign: "center", cellWidth: 8 },
+      1: { halign: "center", cellWidth: 22 },
+      2: { halign: "center", cellWidth: 34 },
+      3: { halign: "center", cellWidth: 22 },
+      4: { halign: "center", cellWidth: 22 },
+      5: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 24 },
+      6: { halign: "center", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 50 },
     },
     margin: { left: 14, right: 14, bottom: 48 },
   });
 
-  const total_horas = registros.reduce((acc, r) => acc + Number(r.horas || 0), 0);
-  const retrasos_count = registros.filter((r) => Number(r.retraso_min || 0) > 0).length;
+  const retrasos_count = procesado.registros.filter((r) => r.retraso_min > 0).length;
   const pct_puntualidad =
-    registros.length > 0
-      ? (((registros.length - retrasos_count) / registros.length) * 100).toFixed(1)
+    procesado.registros.length > 0
+      ? (((procesado.registros.length - retrasos_count) / procesado.registros.length) * 100).toFixed(1)
       : "0.0";
 
-  const y_resumen = Math.min(obtenerLastAutoTableY(doc, 220) + 4, 244);
+  let y_resumen = obtenerLastAutoTableY(doc, 220) + 4;
+  if (y_resumen > 244) {
+    doc.addPage();
+    y_resumen = 20;
+  }
 
   doc.setFillColor(...COLOR_PRIMARIO);
   doc.roundedRect(14, y_resumen, 182, 14, 2, 2, "F");
@@ -1006,19 +1368,22 @@ export function generarPdfAsistenciaMensual(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8);
   doc.text(
-    `TOTAL HORAS CUMPLIDAS: ${formatearHorasDecimalAHhmmss(total_horas)} · PUNTUALIDAD: ${pct_puntualidad}% · RETRASOS: ${retrasos_count}`,
+    `TOTAL HORAS CUMPLIDAS: ${procesado.total_horas_hms} · PUNTUALIDAD: ${pct_puntualidad}% · RETRASOS: ${retrasos_count}`,
     18,
     y_resumen + 5.5
   );
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
   doc.text(
-    "Marcaciones validadas por geocerca WGS84 dentro del radio institucional de 50 metros.",
+    "Horas calculadas al segundo desde Hora Inicio y Hora Fin · Marcaciones validadas con geocerca WGS84.",
     18,
     y_resumen + 10.5
   );
 
-  agregarPiePaginaYFirmas(doc, false);
+  agregarPiePaginaYFirmas(doc, false, {
+    nombre_izquierda: becario.supervisor_nombre,
+    cargo_izquierda: "MENTOR ASIGNADO BUMAND",
+  });
   return doc.output("blob");
 }
 
@@ -1740,10 +2105,17 @@ async function generarAsistenciaGeneralVivo(
     };
 
     const es_lid = a.tipo === "escuela_lideres";
-    const h = es_lid ? 0 : Number(a.horas_trabajadas || 4);
+    const segs = es_lid
+      ? 0
+      : a.hora_ingreso && a.hora_salida
+      ? calcularSegundosEntreHoras(a.hora_ingreso, a.hora_salida)
+      : a.hora_ingreso
+      ? 0
+      : Math.round(Number(a.horas_trabajadas || 0) * 3600);
+    const h = segs / 3600;
     if (es_lid) actual.horas_lideres += h;
     else actual.horas_practicas += h;
-    actual.total_horas = Number((actual.horas_practicas + actual.horas_lideres).toFixed(2));
+    actual.total_horas = actual.horas_practicas + actual.horas_lideres;
     actual.retraso_min += Number(a.minutos_retraso || 0);
     actual.estado = actual.retraso_min > 0 ? "CON TARDANZAS" : "PUNTUAL CONFORME";
     mapa_resumen.set(bid, actual);
@@ -2028,6 +2400,8 @@ export async function descargarPdfConResiliencia(
     modulo?: string;
     tipo?: string;
     nombre_becario?: string;
+    supervisor_nombre?: string;
+    horario_practica?: string;
     titulo?: string;
     evento_id?: number | string;
     descontar_multas?: boolean;
@@ -2123,6 +2497,8 @@ export async function descargarPdfConResiliencia(
             carrera: evaluacion?.becario?.carrera,
             iglesia: evaluacion?.becario?.iglesia?.nombre,
             pastor: evaluacion?.evaluador?.nombre,
+            supervisor_nombre:
+              evaluacion?.becario?.supervisor?.nombre || params?.supervisor_nombre,
             puntaje: evaluacion?.puntaje,
             estado: evaluacion?.estado,
             observaciones: evaluacion?.observaciones,
@@ -2161,7 +2537,9 @@ export async function descargarPdfConResiliencia(
         case "recorridos_estudiante": {
           const { clienteApi } = await import("@/lib/cliente-api");
           const [res_becario, res_solicitudes] = await Promise.allSettled([
-            clienteApi.get<any>(`/becarios/${id_becario}`),
+            clienteApi
+              .get<any>(`/becarios/${id_becario}`)
+              .catch(() => clienteApi.get<any>("/becarios/me")),
             clienteApi.get<any[]>(`/pasajes/becario/${id_becario}`),
           ]);
 
@@ -2173,47 +2551,20 @@ export async function descargarPdfConResiliencia(
             carrera: raw_bec?.carrera,
             universidad: raw_bec?.universidad,
             sede: raw_bec?.lugar_practica?.nombre || raw_bec?.ubicacion,
+            supervisor_nombre:
+              raw_bec?.supervisor?.nombre ||
+              params?.supervisor_nombre ||
+              "Mentor / Supervisor Asignado",
           };
 
           const solicitudes =
             res_solicitudes.status === "fulfilled" ? extraerListaApi(res_solicitudes.value) : [];
-          const [ano_str, mes_str] = mes_efectivo.split("-");
-          const ano_num = Number(ano_str);
-          const mes_num = Number(mes_str);
-          const recorridos_vivos: RecorridoPdfCliente[] = [];
-          for (const sol of solicitudes) {
-            const estado_sol = String(sol.estado || "").toLowerCase();
-            if (estado_sol === "borrador" || estado_sol === "rechazado") continue;
-            const coincide_mes =
-              (Number(sol.ano) === ano_num && Number(sol.mes) === mes_num) ||
-              (Array.isArray(sol.recorridos) &&
-                sol.recorridos.some((r: any) =>
-                  String(r.fecha || "").startsWith(mes_efectivo)
-                ));
-            if (coincide_mes && Array.isArray(sol.recorridos)) {
-              for (const r of sol.recorridos) {
-                const fecha_r = String(r.fecha || "").slice(0, 10);
-                if (
-                  !params?.fecha_inicio ||
-                  !params?.fecha_fin ||
-                  (fecha_r >= params.fecha_inicio && fecha_r <= params.fecha_fin) ||
-                  fecha_r.startsWith(mes_efectivo)
-                ) {
-                  recorridos_vivos.push({
-                    fecha: fecha_r,
-                    origen: sanitizarTextoPdf(r.origen || "-"),
-                    destino: sanitizarTextoPdf(r.destino || "-"),
-                    sentido: r.sentido || r.tramo,
-                    tipo_transporte: r.tipo_transporte || "Minibús",
-                    costo_pasaje: Number(r.costo_pasaje || r.tarifa || 0),
-                    monto_reembolso_80: Number(
-                      r.monto_reembolso_80 ?? Number(r.costo_pasaje || r.tarifa || 0) * 0.8
-                    ),
-                  });
-                }
-              }
-            }
-          }
+          const recorridos_vivos = filtrarRecorridosExpedientePeriodo(
+            solicitudes,
+            mes_efectivo,
+            params?.fecha_inicio,
+            params?.fecha_fin
+          );
 
           blob = generarPdfExpedienteRecorridos(id_becario, mes_efectivo, {
             becario: becario_vivo,
@@ -2228,7 +2579,9 @@ export async function descargarPdfConResiliencia(
           const ini = params?.fecha_inicio || rango_mes.inicio;
           const fin = params?.fecha_fin || rango_mes.fin;
           const [res_bec, res_asist] = await Promise.allSettled([
-            clienteApi.get<any>(`/becarios/${id_becario}`),
+            clienteApi
+              .get<any>(`/becarios/${id_becario}`)
+              .catch(() => clienteApi.get<any>("/becarios/me")),
             clienteApi.get<any[]>(
               `/asistencia?becario_id=${id_becario}&fecha_inicio=${encodeURIComponent(
                 ini
@@ -2238,6 +2591,10 @@ export async function descargarPdfConResiliencia(
           const raw_bec = res_bec.status === "fulfilled" ? res_bec.value : null;
           const registros_raw =
             res_asist.status === "fulfilled" ? extraerListaApi(res_asist.value) : [];
+          const horario_practica =
+            params?.horario_practica ||
+            formatearHorarioPracticaCliente(raw_bec?.horario_semanal, raw_bec?.horarios_apoyo);
+
           blob = generarPdfAsistenciaMensual(id_becario, mes_efectivo, {
             becario: {
               id: id_becario,
@@ -2245,19 +2602,13 @@ export async function descargarPdfConResiliencia(
               ci: raw_bec?.ci ? String(raw_bec.ci) : undefined,
               carrera: raw_bec?.carrera,
               sede: raw_bec?.lugar_practica?.nombre || raw_bec?.ubicacion,
+              supervisor_nombre:
+                raw_bec?.supervisor?.nombre ||
+                params?.supervisor_nombre ||
+                "Mentor / Supervisor Asignado",
+              horario_practica,
             },
-            registros: registros_raw.map((a) => {
-              const es_lid = a.tipo === "escuela_lideres";
-              const retraso = Number(a.minutos_retraso || 0);
-              return {
-                fecha: String(a.fecha || "").slice(0, 10),
-                hora_programada: a.hora_prevista || (es_lid ? "14:30" : "08:00"),
-                hora_gps: a.hora_ingreso || "-",
-                horas: es_lid ? 0 : Number(a.horas_trabajadas || 4),
-                retraso_min: retraso,
-                estado: retraso > 0 ? `Tardanza (+${retraso}m)` : "Puntual Conforme",
-              };
-            }),
+            registros: registros_raw,
           });
           break;
         }

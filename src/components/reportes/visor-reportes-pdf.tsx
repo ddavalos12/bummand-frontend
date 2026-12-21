@@ -36,7 +36,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { clienteApi } from "@/lib/cliente-api";
-import { descargarPdfConResiliencia } from "@/lib/generador-pdf-cliente";
+import {
+  descargarPdfConResiliencia,
+  formatearHorarioPracticaCliente,
+} from "@/lib/generador-pdf-cliente";
 import {
   descargarExcelInstitucional,
   exportarFormularioContabilidadRsdExcel,
@@ -51,6 +54,7 @@ import { esAdministradorAutenticado } from "@/lib/filtro-mentor";
 import {
   generarMesesGestion,
   obtenerMesActualLaPaz,
+  obtenerRangoMes,
   obtenerRangoMesActualLaPaz,
   obtenerRangoMesAnteriorLaPaz,
   obtenerRangoSemestreActualLaPaz,
@@ -82,6 +86,8 @@ interface BecarioReporteItem {
   carrera: string;
   universidad: string;
   sede: string;
+  supervisor_nombre?: string;
+  horario_practica?: string;
 }
 
 const REPORTES_DISPONIBLES: ReporteItem[] = [];
@@ -124,6 +130,8 @@ export function VisorReportesPdf() {
               carrera: String(b.carrera || "Carrera BUMAND"),
               universidad: String(b.universidad || "Universidad"),
               sede: String(b.lugar_practica?.nombre || b.ubicacion || "Oficina Central Diaconía IFD - El Alto"),
+              supervisor_nombre: b.supervisor?.nombre ? String(b.supervisor.nombre) : undefined,
+              horario_practica: formatearHorarioPracticaCliente(b.horario_semanal, b.horarios_apoyo),
               m1: 0,
               m2: 0,
               m3: 0,
@@ -180,6 +188,8 @@ export function VisorReportesPdf() {
     params?: {
       becario_id?: number;
       nombre_becario?: string;
+      supervisor_nombre?: string;
+      horario_practica?: string;
       mes?: string;
       fecha_inicio?: string;
       fecha_fin?: string;
@@ -1030,21 +1040,23 @@ export function VisorReportesPdf() {
               <Button
                 size="sm"
                 disabled={descargando_id !== null}
-                onClick={() =>
+                onClick={() => {
+                  const rango_ind = obtenerRangoMes(mes_individual);
                   descargarReportePuppeteer(
                     `recorridos_${estudiante_actual.id}`,
-                    `/pdf/recorridos-estudiante/${estudiante_actual.id}?mes=${mes_individual}&fecha_inicio=${fecha_inicio_global}&fecha_fin=${fecha_fin_global}`,
+                    `/pdf/recorridos-estudiante/${estudiante_actual.id}?mes=${mes_individual}&fecha_inicio=${rango_ind.inicio}&fecha_fin=${rango_ind.fin}`,
                     `Expediente_Recorridos_${estudiante_actual.nombre.replace(/\s+/g, "_")}_${mes_individual}.pdf`,
                     "recorridos_estudiante",
                     {
                       becario_id: estudiante_actual.id,
                       nombre_becario: estudiante_actual.nombre,
+                      supervisor_nombre: estudiante_actual.supervisor_nombre,
                       mes: mes_individual,
-                      fecha_inicio: fecha_inicio_global,
-                      fecha_fin: fecha_fin_global,
+                      fecha_inicio: rango_ind.inicio,
+                      fecha_fin: rango_ind.fin,
                     }
-                  )
-                }
+                  );
+                }}
                 className="h-9 px-3.5 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold text-xs rounded-xl shadow-xs gap-1.5 cursor-pointer"
               >
                 {descargando_id === `recorridos_${estudiante_actual.id}` ? (
@@ -1060,21 +1072,24 @@ export function VisorReportesPdf() {
                 size="sm"
                 variant="outline"
                 disabled={descargando_id !== null}
-                onClick={() =>
+                onClick={() => {
+                  const rango_ind = obtenerRangoMes(mes_individual);
                   descargarReportePuppeteer(
                     `asistencia_${estudiante_actual.id}`,
-                    `/pdf/asistencia-estudiante/${estudiante_actual.id}?mes=${mes_individual}&fecha_inicio=${fecha_inicio_global}&fecha_fin=${fecha_fin_global}`,
+                    `/pdf/asistencia-estudiante/${estudiante_actual.id}?mes=${mes_individual}&fecha_inicio=${rango_ind.inicio}&fecha_fin=${rango_ind.fin}`,
                     `Asistencia_Mensual_${estudiante_actual.nombre.replace(/\s+/g, "_")}_${mes_individual}.pdf`,
                     "asistencia_estudiante",
                     {
                       becario_id: estudiante_actual.id,
                       nombre_becario: estudiante_actual.nombre,
+                      supervisor_nombre: estudiante_actual.supervisor_nombre,
+                      horario_practica: estudiante_actual.horario_practica,
                       mes: mes_individual,
-                      fecha_inicio: fecha_inicio_global,
-                      fecha_fin: fecha_fin_global,
+                      fecha_inicio: rango_ind.inicio,
+                      fecha_fin: rango_ind.fin,
                     }
-                  )
-                }
+                  );
+                }}
                 className="h-9 px-3.5 border-[#035683] text-[#035683] hover:bg-slate-100 font-bold text-xs rounded-xl shadow-2xs gap-1.5 cursor-pointer"
               >
                 {descargando_id === `asistencia_${estudiante_actual.id}` ? (
