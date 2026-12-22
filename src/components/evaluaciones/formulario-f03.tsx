@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -25,12 +25,32 @@ import {
   Save,
   Loader2,
   Award,
+  Upload,
+  ExternalLink,
+  Stamp,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { clienteApi } from "@/lib/cliente-api";
-import { descargarPdfConResiliencia } from "@/lib/generador-pdf-cliente";
+import {
+  descargarPdfFormularioF03DesdeDatos,
+} from "@/lib/generador-pdf-cliente";
+import {
+  DocumentoFirmadoF03Metadata,
+  subirDocumentoFirmadoF03,
+} from "@/servicios/evaluaciones.servicio";
 import { BotonesAccionEvaluacion } from "./botones-accion-evaluacion";
+
+function resolverUrlArchivoPublico(url?: string | null): string {
+  if (!url) return "";
+  if (url.startsWith("http://") || url.startsWith("https://")) {
+    return url;
+  }
+  const base = (
+    process.env.NEXT_PUBLIC_API_URL || "http://localhost:3002"
+  ).replace(/\/+$/, "");
+  return `${base}${url.startsWith("/") ? url : `/${url}`}`;
+}
 
 export interface PropiedadesFormularioF03 {
   becario_id?: number;
@@ -43,8 +63,11 @@ export interface PropiedadesFormularioF03 {
   puntaje_inicial?: number | null;
   solo_lectura?: boolean;
   modo_revision_admin?: boolean;
+  es_becario?: boolean;
   estado_actual?: string;
   convalidado_actual?: boolean;
+  archivo_pdf_inicial?: string | null;
+  documento_firmado_inicial?: DocumentoFirmadoF03Metadata | null;
   catalogo_iglesias?: Array<{
     id: number | string;
     nombre: string;
@@ -62,7 +85,10 @@ export interface PropiedadesFormularioF03 {
     iglesia_nombre?: string;
     pastor_celular?: string;
     campos_formulario?: Record<string, unknown>;
+    archivo_pdf?: string | null;
+    documento_firmado?: DocumentoFirmadoF03Metadata | null;
   }) => void;
+  alSubirDocumentoFirmado?: (documento: DocumentoFirmadoF03Metadata) => void;
   alEnviarExito?: () => void;
   alCerrar?: () => void;
   alCancelar?: () => void;
@@ -87,23 +113,69 @@ export function FormularioF03({
   puntaje_inicial,
   solo_lectura = false,
   modo_revision_admin = false,
+  es_becario = false,
   estado_actual,
   convalidado_actual,
+  archivo_pdf_inicial,
+  documento_firmado_inicial,
   catalogo_iglesias,
   alGuardar,
+  alSubirDocumentoFirmado,
   alEnviarExito,
   alCerrar,
   alCancelar,
 }: PropiedadesFormularioF03) {
   const [cargando_pdf, set_cargando_pdf] = useState(false);
   const [guardando, set_guardando] = useState(false);
+  const [subiendo_firmado, set_subiendo_firmado] = useState(false);
   const [error_formulario, set_error_formulario] = useState<string | null>(null);
+  const [iglesias_cargadas, set_iglesias_cargadas] = useState<
+    Array<{
+      id: number | string;
+      nombre: string;
+      pastor_nombre?: string;
+      pastor_telefono?: string;
+      pastor_correo?: string;
+      direccion?: string;
+    }>
+  >(catalogo_iglesias || []);
+  const [estado_remoto, set_estado_remoto] = useState<string | undefined>(estado_actual);
+  const [documento_firmado, set_documento_firmado] =
+    useState<DocumentoFirmadoF03Metadata | null>(
+      documento_firmado_inicial ||
+        (archivo_pdf_inicial
+          ? {
+              url: archivo_pdf_inicial,
+              nombre: archivo_pdf_inicial.split("/").pop() || "Formulario_F03_Firmado.pdf",
+            }
+          : null)
+    );
+  const input_archivo_ref = useRef<HTMLInputElement | null>(null);
 
-  const respuestas_bloqueadas = Boolean(solo_lectura || modo_revision_admin);
-  const puede_calificar = !solo_lectura || Boolean(modo_revision_admin);
+  const estado_efectivo = estado_remoto || estado_actual || "pendiente";
+  const esta_convalidado_f03 =
+    Boolean(convalidado_actual) ||
+    estado_efectivo === "completado" ||
+    estado_efectivo === "completada" ||
+    estado_efectivo === "aprobado" ||
+    estado_efectivo === "aprobada";
+  const becario_ya_envio_digital =
+    es_becario &&
+    (esta_convalidado_f03 ||
+      estado_efectivo === "en_revision" ||
+      estado_efectivo === "en_revision_administracion" ||
+      estado_efectivo === "en_revision_supervisor");
+
+  const respuestas_bloqueadas = Boolean(
+    solo_lectura || modo_revision_admin || becario_ya_envio_digital
+  );
+  const puede_calificar = !es_becario && (!solo_lectura || Boolean(modo_revision_admin));
+  const puede_subir_firmado = !(es_becario && esta_convalidado_f03);
 
   const lista_iglesias =
-    catalogo_iglesias && catalogo_iglesias.length > 0 ? catalogo_iglesias : [];
+    catalogo_iglesias && catalogo_iglesias.length > 0
+      ? catalogo_iglesias
+      : iglesias_cargadas;
 
   // Sección I: Datos Pastor e Iglesia con soporte de Catálogo Institucional
   const [origen_datos_iglesia, set_origen_datos_iglesia] = useState<"catalogo" | "manual">("catalogo");
@@ -265,6 +337,23 @@ export function FormularioF03({
       if (datos_f03.puntaje_f03 !== undefined && datos_f03.puntaje_f03 !== null) {
         set_puntaje_f03(Number(datos_f03.puntaje_f03));
       }
+      if (datos_f03.documento_firmado_url && !documento_firmado_inicial) {
+        set_documento_firmado({
+          url: String(datos_f03.documento_firmado_url),
+          nombre: String(
+            datos_f03.documento_firmado_nombre || "Formulario_F03_Firmado.pdf"
+          ),
+          mime_type: datos_f03.documento_firmado_mime
+            ? String(datos_f03.documento_firmado_mime)
+            : undefined,
+          tamano: datos_f03.documento_firmado_tamano
+            ? String(datos_f03.documento_firmado_tamano)
+            : undefined,
+          fecha_subida: datos_f03.documento_firmado_fecha
+            ? String(datos_f03.documento_firmado_fecha)
+            : null,
+        });
+      }
     } else {
       set_pregunta_conviccion("");
       set_pregunta_ejemplo("");
@@ -276,7 +365,94 @@ export function FormularioF03({
       set_pregunta_debilidades("");
       set_pregunta_opinion("");
     }
-  }, [becario_id, nombre_becario_inicial, iglesia_actual, pastor_actual, celular_actual, puntaje_inicial, datos_f03]);
+  }, [becario_id, nombre_becario_inicial, iglesia_actual, pastor_actual, celular_actual, puntaje_inicial, datos_f03, documento_firmado_inicial]);
+
+  useEffect(() => {
+    if (documento_firmado_inicial) {
+      set_documento_firmado(documento_firmado_inicial);
+    } else if (archivo_pdf_inicial) {
+      set_documento_firmado({
+        url: archivo_pdf_inicial,
+        nombre: archivo_pdf_inicial.split("/").pop() || "Formulario_F03_Firmado.pdf",
+      });
+    }
+  }, [documento_firmado_inicial, archivo_pdf_inicial]);
+
+  useEffect(() => {
+    let activo = true;
+    async function cargarContextoF03() {
+      if ((!catalogo_iglesias || catalogo_iglesias.length === 0) && es_becario) {
+        try {
+          const lista = await clienteApi.get<any[]>("/iglesias");
+          if (activo && Array.isArray(lista)) {
+            set_iglesias_cargadas(lista);
+          }
+        } catch {
+          // Catálogo opcional
+        }
+      }
+      if (becario_id && (!datos_f03 || !documento_firmado_inicial)) {
+        try {
+          const resp = await clienteApi.get<any>(`/evaluaciones/f03/becario/${becario_id}`);
+          if (!activo || !resp) return;
+          if (resp.estado) set_estado_remoto(String(resp.estado));
+          if (resp.documento_firmado?.url) {
+            set_documento_firmado(resp.documento_firmado);
+          } else if (resp.archivo_pdf) {
+            set_documento_firmado({
+              url: String(resp.archivo_pdf),
+              nombre:
+                String(resp.archivo_pdf).split("/").pop() ||
+                "Formulario_F03_Firmado.pdf",
+            });
+          }
+          if (!datos_f03) {
+            if (resp.pastor_nombre) set_pastor_nombre(String(resp.pastor_nombre));
+            if (resp.pastor_correo) set_pastor_correo(String(resp.pastor_correo));
+            if (resp.pastor_celular) set_pastor_celular(String(resp.pastor_celular));
+            if (resp.iglesia_nombre) set_iglesia_nombre(String(resp.iglesia_nombre));
+            if (resp.iglesia_direccion) set_iglesia_direccion(String(resp.iglesia_direccion));
+            const cf = (resp.campos_formulario || {}) as Record<string, unknown>;
+            if (cf.lider_nombre) set_lider_nombre(String(cf.lider_nombre));
+            if (cf.lider_cargo) set_lider_cargo(String(cf.lider_cargo));
+            if (cf.frecuencia_asistencia || cf.frecuencia) {
+              set_frecuencia_asistencia(String(cf.frecuencia_asistencia || cf.frecuencia));
+            }
+            if (cf.demuestra_compromiso || cf.compromiso) {
+              set_demuestra_compromiso(String(cf.demuestra_compromiso || cf.compromiso));
+            }
+            if (cf.ocupa_cargo) set_ocupa_cargo(String(cf.ocupa_cargo));
+            if (cf.cargo_actual || cf.cargo_2025) {
+              set_cargo_actual(String(cf.cargo_actual || cf.cargo_2025));
+            }
+            if (cf.cumplimiento_cargos || cf.cumplimiento) {
+              set_cumplimiento_cargos(String(cf.cumplimiento_cargos || cf.cumplimiento));
+            }
+            if (cf.conviccion_llamado) set_pregunta_conviccion(String(cf.conviccion_llamado));
+            if (cf.ejemplo_congregacion) set_pregunta_ejemplo(String(cf.ejemplo_congregacion));
+            if (cf.compromiso_capacitaciones) set_pregunta_capacitaciones(String(cf.compromiso_capacitaciones));
+            if (cf.testimonio_cristiano) set_pregunta_testimonio(String(cf.testimonio_cristiano));
+            if (cf.relacion_miembros) set_pregunta_relacion(String(cf.relacion_miembros));
+            if (cf.desarrollo_nuevos_lideres) set_pregunta_nuevos_lideres(String(cf.desarrollo_nuevos_lideres));
+            if (cf.fortalezas) set_pregunta_fortalezas(String(cf.fortalezas));
+            if (cf.debilidades) set_pregunta_debilidades(String(cf.debilidades));
+            if (cf.opinion_general) set_pregunta_opinion(String(cf.opinion_general));
+            if (cf.declara_nombre) set_declara_nombre(String(cf.declara_nombre));
+            if (cf.declara_ci) set_declara_ci(String(cf.declara_ci));
+            if (cf.declara_aceptada !== undefined || cf.declara_conforme !== undefined) {
+              set_declara_aceptada(Boolean(cf.declara_aceptada ?? cf.declara_conforme));
+            }
+          }
+        } catch {
+          // Sin F-03 previo registrado
+        }
+      }
+    }
+    cargarContextoF03();
+    return () => {
+      activo = false;
+    };
+  }, [becario_id, es_becario]);
 
   const manejarSeleccionIglesia = (id: string) => {
     set_iglesia_seleccionada_id(id);
@@ -400,7 +576,12 @@ export function FormularioF03({
           iglesia_nombre: iglesia_resuelta,
           pastor_celular: pastor_celular_limpio,
           campos_formulario: campos_respuestas,
+          archivo_pdf: documento_firmado?.url || null,
+          documento_firmado,
         });
+      }
+      if (es_becario) {
+        set_estado_remoto("en_revision_administracion");
       }
       if (alEnviarExito) alEnviarExito();
     } catch (error) {
@@ -417,35 +598,159 @@ export function FormularioF03({
     }
   };
 
-  const exportarPdfF03 = async () => {
-    if (!pastor_nombre.trim() || !pastor_correo.trim()) {
-      set_error_formulario("Debe completar el nombre y correo del pastor.");
+  const manejarSubidaDocumentoFirmado = async (
+    evento: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const archivo = evento.target.files?.[0];
+    evento.target.value = "";
+    if (!archivo) return;
+
+    const nombre_lower = archivo.name.toLowerCase();
+    const valido =
+      nombre_lower.endsWith(".pdf") ||
+      nombre_lower.endsWith(".jpg") ||
+      nombre_lower.endsWith(".jpeg") ||
+      nombre_lower.endsWith(".png");
+    if (!valido) {
+      toast.error("Formato no permitido", {
+        description: "Solo se aceptan archivos PDF, JPG o PNG del formulario firmado y sellado.",
+      });
       return;
     }
-    if (!declara_aceptada) {
-      set_error_formulario("Debe marcar la casilla de declaración jurada antes de exportar.");
+    if (archivo.size > 15 * 1024 * 1024) {
+      toast.error("Archivo demasiado grande", {
+        description: "El archivo no debe superar los 15 MB.",
+      });
+      return;
+    }
+
+    set_subiendo_firmado(true);
+    set_error_formulario(null);
+    try {
+      const resp = await subirDocumentoFirmadoF03(archivo, {
+        becario_id: becario_id || undefined,
+      });
+      set_documento_firmado(resp.documento_firmado);
+      if (alSubirDocumentoFirmado) {
+        alSubirDocumentoFirmado(resp.documento_firmado);
+      }
+      toast.success("Formulario F-03 firmado y sellado subido con éxito", {
+        description: `Archivo "${resp.documento_firmado.nombre}" vinculado al Módulo 01.`,
+      });
+    } catch (error) {
+      const detalle =
+        (error as { mensaje?: string; message?: string })?.mensaje ||
+        (error as { mensaje?: string; message?: string })?.message ||
+        "No se pudo subir el documento firmado y sellado.";
+      set_error_formulario(detalle);
+      toast.error("Error al subir documento firmado", { description: detalle });
+    } finally {
+      set_subiendo_firmado(false);
+    }
+  };
+
+  const exportarPdfF03 = async () => {
+    if (!pastor_nombre.trim()) {
+      set_error_formulario("Debe completar el nombre del pastor antes de exportar el PDF.");
       return;
     }
 
     set_error_formulario(null);
     set_cargando_pdf(true);
-    toast.info("Generando formulario F-03 en PDF oficial con Puppeteer...", {
-      description: "Compilando rúbrica ministerial y acreditación en sistema.",
+    toast.info("Generando copia oficial del Formulario F-03 en PDF...", {
+      description: "Incluye tus respuestas y espacio para firma del pastor y sello de la iglesia.",
     });
 
+    const campos_pdf = {
+      lider_nombre,
+      lider_cargo,
+      frecuencia_asistencia,
+      demuestra_compromiso,
+      ocupa_cargo,
+      cargo_actual,
+      cargo_2025: cargo_actual,
+      cumplimiento_cargos,
+      conviccion_llamado: pregunta_conviccion,
+      ejemplo_congregacion: pregunta_ejemplo,
+      compromiso_capacitaciones: pregunta_capacitaciones,
+      testimonio_cristiano: pregunta_testimonio,
+      relacion_miembros: pregunta_relacion,
+      desarrollo_nuevos_lideres: pregunta_nuevos_lideres,
+      fortalezas: pregunta_fortalezas,
+      debilidades: pregunta_debilidades,
+      opinion_general: pregunta_opinion,
+      declara_nombre: declara_nombre || pastor_nombre,
+      declara_ci,
+      declara_conforme: declara_aceptada,
+      declara_aceptada,
+    };
+
+    const reactivos_respaldo: Array<[string, string, string, string]> = [
+      ["1", "Nombre del becario universitario", becario_nombre || nombre_becario_inicial || "Becario", ""],
+      ["2", "Frecuencia de asistencia a la iglesia", frecuencia_asistencia || "Sin responder", ""],
+      ["3", "Compromiso con el Señor y la Iglesia", demuestra_compromiso || "Sin responder", ""],
+      ["4", "Cargo actual en la iglesia", ocupa_cargo ? `${ocupa_cargo}${cargo_actual ? ` (${cargo_actual})` : ""}` : "Sin responder", ""],
+      ["5", "Cumplimiento de cargos", cumplimiento_cargos || "Sin responder", ""],
+      ["6", "Convicción al llamado de Dios", pregunta_conviccion || "Sin responder", ""],
+      ["7", "Ejemplo en la congregación", pregunta_ejemplo || "Sin responder", ""],
+      ["8", "Compromiso con capacitaciones", pregunta_capacitaciones || "Sin responder", ""],
+      ["9", "Testimonio cristiano", pregunta_testimonio || "Sin responder", ""],
+      ["10", "Relación con líderes y miembros", pregunta_relacion || "Sin responder", ""],
+      ["11", "Desarrollo de nuevos líderes", pregunta_nuevos_lideres || "Sin responder", ""],
+      ["12", "Fortalezas y debilidades", `Fortalezas: ${pregunta_fortalezas || "-"} | Debilidades: ${pregunta_debilidades || "-"}`, ""],
+      ["13", "Opinión general acerca del becario", pregunta_opinion || "Sin responder", ""],
+    ];
+
     try {
-      const nombre_limpio = becario_nombre.replace(/\s+/g, "_");
-      await descargarPdfConResiliencia(
-        `/pdf/evaluacion/${becario_id || 1}`,
+      const nombre_limpio = (becario_nombre || nombre_becario_inicial || "Becario").replace(/\s+/g, "_");
+      await descargarPdfFormularioF03DesdeDatos(
+        {
+          becario_id: becario_id || undefined,
+          becario_nombre: becario_nombre || nombre_becario_inicial,
+          becario_ci: becario_ci || undefined,
+          pastor_nombre: pastor_nombre.trim(),
+          pastor_correo: pastor_correo.trim(),
+          pastor_celular: pastor_celular.trim(),
+          iglesia_nombre: iglesia_nombre.trim() || "Iglesia Local",
+          iglesia_direccion: iglesia_direccion.trim(),
+          lider_nombre: lider_nombre.trim(),
+          lider_cargo: lider_cargo.trim(),
+          puntaje: puede_calificar ? Number(puntaje_f03) : undefined,
+          estado: estado_efectivo,
+          observaciones: pregunta_opinion,
+          declara_nombre: declara_nombre || pastor_nombre,
+          declara_ci,
+          declara_conforme: declara_aceptada,
+          campos_formulario: campos_pdf,
+        },
         `Formulario_F03_${nombre_limpio}.pdf`,
-        "f03",
-        { becario_id: String(becario_id || 1), nombre_becario: becario_nombre }
+        {
+          becario_id: becario_id || 1,
+          becario_nombre: becario_nombre || nombre_becario_inicial,
+          ci: becario_ci,
+          iglesia: iglesia_nombre,
+          iglesia_direccion,
+          pastor: pastor_nombre,
+          pastor_correo,
+          pastor_celular,
+          lider_nombre,
+          lider_cargo,
+          puntaje: puntaje_f03,
+          estado: estado_efectivo,
+          observaciones: pregunta_opinion,
+          declara_nombre: declara_nombre || pastor_nombre,
+          declara_ci,
+          declara_conforme: declara_aceptada,
+          reactivos: reactivos_respaldo,
+        }
       );
 
-      toast.success("Formulario F-03 descargado en PDF oficial.");
-      if (alEnviarExito) alEnviarExito();
+      toast.success("Formulario F-03 exportado en PDF", {
+        description:
+          "Imprímelo para que tu pastor lo firme y selle en la iglesia, luego súbelo en la Sección IV.",
+      });
     } catch (_e) {
-      toast.error("Error al descargar el PDF generado desde el servidor.");
+      toast.error("No se pudo generar el PDF del Formulario F-03.");
     } finally {
       set_cargando_pdf(false);
     }
@@ -486,37 +791,39 @@ export function FormularioF03({
       </CardHeader>
 
       <CardContent className="overflow-y-auto p-5 flex-1 space-y-6">
-        {/* BANNER CALIFICACIÓN MINISTERIAL */}
-        <div className="p-4 bg-gradient-to-r from-[#035683]/10 via-[#00ABBD]/10 to-amber-50 rounded-xl border border-[#00ABBD]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <span className="text-xs font-bold text-[#035683] flex items-center gap-1.5 uppercase tracking-wide">
-              <Award className="w-4 h-4 text-[#FFB600]" />
-              Calificación Pastoral Asignada (Módulo 1)
-            </span>
-            <p className="text-[11px] text-muted-foreground">
-              Define el puntaje sobre 20.00 puntos que impactará directamente en la Sábana Consolidada Semestral.
-            </p>
-            <p className="text-[11px] font-semibold text-[#035683]">
-              Revise las respuestas de las 13 preguntas (incluyendo preguntas abiertas) y asigne/convalide la calificación sobre 20.00 puntos.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
-              <Input
-                type="number"
-                min="0"
-                max="20"
-                step="0.5"
-                value={puntaje_f03}
-                disabled={!puede_calificar}
-                readOnly={!puede_calificar}
-                onChange={(e) => set_puntaje_f03(Math.min(20, Math.max(0, Number(e.target.value) || 0)))}
-                className="w-24 h-9 text-center font-bold text-base text-[#035683] bg-white border-[#00ABBD] rounded-xl disabled:bg-slate-50 disabled:opacity-85"
-              />
-              <span className="text-xs font-bold text-slate-500">/ 20 pts</span>
+        {/* BANNER CALIFICACIÓN MINISTERIAL (SOLO ADMINISTRACIÓN / MENTOR) */}
+        {!es_becario && (
+          <div className="p-4 bg-gradient-to-r from-[#035683]/10 via-[#00ABBD]/10 to-amber-50 rounded-xl border border-[#00ABBD]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <span className="text-xs font-bold text-[#035683] flex items-center gap-1.5 uppercase tracking-wide">
+                <Award className="w-4 h-4 text-[#FFB600]" />
+                Calificación Pastoral Asignada (Módulo 1)
+              </span>
+              <p className="text-[11px] text-muted-foreground">
+                Define el puntaje sobre 20.00 puntos que impactará directamente en la Sábana Consolidada Semestral.
+              </p>
+              <p className="text-[11px] font-semibold text-[#035683]">
+                Revise las respuestas de las 13 preguntas (incluyendo preguntas abiertas) y asigne/convalide la calificación sobre 20.00 puntos.
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  min="0"
+                  max="20"
+                  step="0.5"
+                  value={puntaje_f03}
+                  disabled={!puede_calificar}
+                  readOnly={!puede_calificar}
+                  onChange={(e) => set_puntaje_f03(Math.min(20, Math.max(0, Number(e.target.value) || 0)))}
+                  className="w-24 h-9 text-center font-bold text-base text-[#035683] bg-white border-[#00ABBD] rounded-xl disabled:bg-slate-50 disabled:opacity-85"
+                />
+                <span className="text-xs font-bold text-slate-500">/ 20 pts</span>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* SECCIÓN I: Datos Pastor e Iglesia con Combobox Institucional */}
         <div className="space-y-3">
@@ -925,19 +1232,118 @@ export function FormularioF03({
             </div>
           )}
         </div>
+
+        {/* SECCIÓN IV: Documento F-03 Firmado y Sellado por la Iglesia */}
+        <div className="space-y-3 pt-2">
+          <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#E5E7EB]">
+            <div className="flex items-center gap-2">
+              <Stamp className="w-4 h-4 text-[#007BBE]" />
+              <h4 className="font-display text-xs font-bold text-[#035683] uppercase">
+                IV. Formulario Firmado y Sellado por la Iglesia
+              </h4>
+            </div>
+            {documento_firmado?.url ? (
+              <Badge
+                variant="outline"
+                className="bg-emerald-50 border-emerald-300 text-emerald-800 text-[10px] font-bold rounded-full"
+              >
+                <CheckCircle2 className="w-3 h-3 mr-1" />
+                Firmado y Sellado Adjunto
+              </Badge>
+            ) : (
+              <Badge
+                variant="outline"
+                className="bg-amber-50 border-amber-300 text-amber-800 text-[10px] font-bold rounded-full"
+              >
+                Pendiente de archivo firmado
+              </Badge>
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-xl border border-[#00ABBD]/30 bg-[#F8FAFC] space-y-3">
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              <strong>Flujo institucional:</strong> 1) Llena el formulario y pulsa{" "}
+              <span className="font-semibold text-[#035683]">Exportar copia en PDF</span>. 2) Imprímelo
+              para que tu pastor lo <strong>firme y selle en la iglesia</strong>. 3) Sube aquí el
+              documento firmado y sellado (PDF, JPG o PNG).
+            </p>
+
+            {documento_firmado?.url && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-emerald-900 truncate">
+                      {documento_firmado.nombre || "Formulario_F03_Firmado.pdf"}
+                    </p>
+                    <p className="text-[10px] text-emerald-700">
+                      {documento_firmado.tamano ? `${documento_firmado.tamano} · ` : ""}
+                      {documento_firmado.fecha_subida
+                        ? `Subido: ${new Date(documento_firmado.fecha_subida).toLocaleDateString("es-BO")}`
+                        : "Documento cargado en el sistema"}
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={resolverUrlArchivoPublico(documento_firmado.url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Ver / Descargar
+                </a>
+              </div>
+            )}
+
+            {puede_subir_firmado && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={input_archivo_ref}
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                  className="hidden"
+                  onChange={manejarSubidaDocumentoFirmado}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={subiendo_firmado}
+                  onClick={() => input_archivo_ref.current?.click()}
+                  className="h-9 px-3.5 text-xs font-bold rounded-xl border-[#007BBE] text-[#035683] hover:bg-[#007BBE]/10 gap-1.5"
+                >
+                  {subiendo_firmado ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00ABBD]" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5 text-[#007BBE]" />
+                  )}
+                  <span>
+                    {subiendo_firmado
+                      ? "Subiendo documento..."
+                      : documento_firmado?.url
+                      ? "Reemplazar formulario firmado y sellado (PDF / foto)"
+                      : "Subir formulario firmado y sellado (PDF / foto)"}
+                  </span>
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
       </CardContent>
 
       <div className="p-4 border-t border-[#E5E7EB] bg-[#F8F9FA] shrink-0 flex flex-wrap items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={alCancelar || alCerrar}
-          className="h-10 px-4 text-xs font-bold rounded-xl border-slate-300 hover:bg-slate-100 text-[#035683]"
-        >
-          {solo_lectura && !modo_revision_admin ? "Cerrar Vista F-03" : "Cerrar"}
-        </Button>
+        {(alCancelar || alCerrar) && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={alCancelar || alCerrar}
+            className="h-10 px-4 text-xs font-bold rounded-xl border-slate-300 hover:bg-slate-100 text-[#035683]"
+          >
+            {solo_lectura && !modo_revision_admin ? "Cerrar Vista F-03" : "Cerrar"}
+          </Button>
+        )}
 
-        <div className="flex items-center gap-2 ml-auto">
+        <div className="flex flex-wrap items-center gap-2 ml-auto">
           <Button
             type="button"
             variant="outline"
@@ -950,8 +1356,22 @@ export function FormularioF03({
             ) : (
               <Printer className="w-4 h-4 text-[#00ABBD]" />
             )}
-            <span>Exportar PDF</span>
+            <span>Exportar copia en PDF</span>
           </Button>
+
+          {es_becario && (
+            <BotonesAccionEvaluacion
+              tamano="md"
+              mostrar_revisar={false}
+              estado={becario_ya_envio_digital ? "completado" : "pendiente"}
+              texto_pendiente={guardando ? "Enviando..." : "Enviar Formulario a Recepción"}
+              titulo_pendiente="Enviar el Formulario F-03 para revisión de Administración"
+              alEjecutarPendiente={() => guardarEvaluacionF03(false)}
+              texto_completado="Enviado a Recepción"
+              titulo_completado="Formulario F-03 enviado"
+              cargando={guardando}
+            />
+          )}
 
           {puede_calificar && modo_revision_admin && (
             <Button

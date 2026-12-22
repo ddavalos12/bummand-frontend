@@ -538,6 +538,14 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
     pastor_nombre?: string | null;
     pastor_celular?: string | null;
     campos_formulario?: Record<string, unknown> | null;
+    archivo_pdf?: string | null;
+    documento_firmado?: {
+      url: string;
+      nombre: string;
+      mime_type?: string;
+      tamano?: string;
+      fecha_subida?: string | null;
+    } | null;
     fecha_evaluacion?: string | null;
   }
 
@@ -1265,28 +1273,46 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                             </div>
                           </TableCell>
                           <TableCell className="text-center">
-                            {esta_convalidado ? (
-                              <Badge
-                                variant="outline"
-                                className="bg-emerald-50 border-emerald-300 text-emerald-800 text-[10px] font-bold"
-                              >
-                                Convalidado / Evaluado
-                              </Badge>
-                            ) : esEnRevision ? (
-                              <Badge
-                                variant="outline"
-                                className="bg-amber-50 border-amber-300 text-amber-800 text-[10px] font-bold"
-                              >
-                                En Revisión (Por Convalidar)
-                              </Badge>
-                            ) : (
-                              <Badge
-                                variant="outline"
-                                className="bg-slate-100 border-slate-300 text-slate-600 text-[10px] font-bold"
-                              >
-                                Pendiente de Envío
-                              </Badge>
-                            )}
+                            <div className="flex flex-col items-center gap-1">
+                              {esta_convalidado ? (
+                                <Badge
+                                  variant="outline"
+                                  className="bg-emerald-50 border-emerald-300 text-emerald-800 text-[10px] font-bold"
+                                >
+                                  Convalidado / Evaluado
+                                </Badge>
+                              ) : esEnRevision ? (
+                                <Badge
+                                  variant="outline"
+                                  className="bg-amber-50 border-amber-300 text-amber-800 text-[10px] font-bold"
+                                >
+                                  En Revisión (Por Convalidar)
+                                </Badge>
+                              ) : (
+                                <Badge
+                                  variant="outline"
+                                  className="bg-slate-100 border-slate-300 text-slate-600 text-[10px] font-bold"
+                                >
+                                  Pendiente de Envío
+                                </Badge>
+                              )}
+                              {(item.documento_firmado?.url || item.archivo_pdf) && (
+                                <a
+                                  href={(() => {
+                                    const u = item.documento_firmado?.url || item.archivo_pdf || "";
+                                    if (u.startsWith("http://") || u.startsWith("https://")) return u;
+                                    const base = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:3002").replace(/\/+$/, "");
+                                    return `${base}${u.startsWith("/") ? u : `/${u}`}`;
+                                  })()}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#007BBE]/10 text-[#035683] border border-[#007BBE]/30 hover:bg-[#007BBE]/20"
+                                >
+                                  <FileText className="w-3 h-3 text-[#007BBE]" />
+                                  PDF Firmado
+                                </a>
+                              )}
+                            </div>
                           </TableCell>
                           <TableCell className="text-center font-mono font-bold text-sm text-[#035683]">
                             {item.puntaje !== null && item.puntaje !== undefined ? `${Number(item.puntaje).toFixed(1)} pts` : "-"}
@@ -1433,11 +1459,25 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                     celular_actual={becario_f03_seleccionado.pastor_celular || undefined}
                     puntaje_inicial={becario_f03_seleccionado.puntaje || undefined}
                     datos_f03={becario_f03_seleccionado.campos_formulario || undefined}
+                    archivo_pdf_inicial={becario_f03_seleccionado.archivo_pdf || null}
+                    documento_firmado_inicial={becario_f03_seleccionado.documento_firmado || null}
                     solo_lectura={true}
                     modo_revision_admin={es_admin || es_supervisor}
                     estado_actual={becario_f03_seleccionado.estado}
                     convalidado_actual={becario_f03_seleccionado.convalidado}
                     catalogo_iglesias={iglesias}
+                    alSubirDocumentoFirmado={(doc) => {
+                      set_becario_f03_seleccionado((prev) =>
+                        prev ? { ...prev, archivo_pdf: doc.url, documento_firmado: doc } : prev
+                      );
+                      set_nomina_f03((prev) =>
+                        prev.map((b) =>
+                          b.becario_id === becario_f03_seleccionado.becario_id
+                            ? { ...b, archivo_pdf: doc.url, documento_firmado: doc }
+                            : b
+                        )
+                      );
+                    }}
                     alGuardar={(res) => {
                       const es_convalidado_nuevo =
                         res.convalidado !== undefined

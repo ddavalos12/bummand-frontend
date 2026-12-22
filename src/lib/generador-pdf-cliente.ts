@@ -872,136 +872,258 @@ export function generarPdfRefrigerios(
 }
 
 // ============================================================================
-// 4. FORMULARIO F-03: EVALUACIÓN PASTORAL
+// 4. FORMULARIO F-03: EVALUACIÓN PASTORAL (CON BLOQUE DE FIRMA Y SELLO)
 // ============================================================================
+export interface DatosFormularioF03PdfCliente {
+  becario_id?: number;
+  becario_nombre?: string;
+  ci?: string;
+  carrera?: string;
+  iglesia?: string;
+  iglesia_direccion?: string;
+  pastor?: string;
+  pastor_correo?: string;
+  pastor_celular?: string;
+  lider_nombre?: string;
+  lider_cargo?: string;
+  supervisor_nombre?: string;
+  puntaje?: number | string;
+  estado?: string;
+  observaciones?: string;
+  declara_nombre?: string;
+  declara_ci?: string;
+  declara_conforme?: boolean;
+  reactivos?: Array<[string, string, string, string]>;
+}
+
 export function generarPdfFormularioF03(
   id_evaluacion = 1,
-  datos_vivos?: {
-    becario_nombre?: string;
-    ci?: string;
-    carrera?: string;
-    iglesia?: string;
-    pastor?: string;
-    supervisor_nombre?: string;
-    puntaje?: number | string;
-    estado?: string;
-    observaciones?: string;
-    reactivos?: Array<[string, string, string, string]>;
-  }
+  datos_vivos?: DatosFormularioF03PdfCliente
 ): Blob {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 
   agregarMembreteInstitucional(
     doc,
-    "FORMULARIO F-03: EVALUACIÓN PASTORAL Y MINISTERIAL",
-    `Certificación de Compromiso Eclesiástico y Liderazgo Cristiano · Expediente #${id_evaluacion}`
+    "FORMULARIO F-03: EVALUACIÓN PASTORAL DEL BECARIO",
+    `Programa de Becas · Escuela de Líderes BUMAN-D · Expediente #${id_evaluacion}`
   );
 
-  // Datos del Becario
+  // Datos del Becario y Congregación
   doc.setFillColor(...COLOR_GRIS_FONDO);
-  doc.roundedRect(14, 36, 182, 28, 2, 2, "F");
+  doc.roundedRect(14, 36, 182, 34, 2, 2, "F");
   doc.setDrawColor(...COLOR_PRIMARIO);
   doc.setLineWidth(0.3);
-  doc.roundedRect(14, 36, 182, 28, 2, 2, "D");
+  doc.roundedRect(14, 36, 182, 34, 2, 2, "D");
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(...COLOR_PRIMARIO);
-  doc.text("DATOS DEL BECARIO Y DE LA CONGREGACIÓN:", 18, 42);
+  doc.text("I. DATOS DEL PASTOR, CONGREGACIÓN Y BECARIO:", 18, 42);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7.5);
   doc.setTextColor(...COLOR_TEXTO_OSCURO);
   doc.text(
-    `Becario Universitario: ${sanitizarTextoPdf(
-      datos_vivos?.becario_nombre || "Sin evaluación F-03 registrada"
+    `Becario: ${sanitizarTextoPdf(datos_vivos?.becario_nombre || "Estudiante BUMAN-D")} · C.I.: ${sanitizarTextoPdf(
+      datos_vivos?.ci || "S/N"
     )}`,
     18,
-    48
+    47.5
   );
   doc.text(
-    `Cédula de Identidad: ${sanitizarTextoPdf(datos_vivos?.ci || "S/N")} · Carrera: ${sanitizarTextoPdf(
-      datos_vivos?.carrera || "Sin especificar"
+    `Iglesia Local: ${sanitizarTextoPdf(datos_vivos?.iglesia || "Sin congregación asignada")} · Dirección: ${sanitizarTextoPdf(
+      datos_vivos?.iglesia_direccion || "-"
     )}`,
     18,
     53
   );
   doc.text(
-    `Iglesia Local: ${sanitizarTextoPdf(datos_vivos?.iglesia || "Sin congregación asignada")}`,
+    `Pastor Evaluador: ${sanitizarTextoPdf(datos_vivos?.pastor || "Sin asignar")} · Cel.: ${sanitizarTextoPdf(
+      datos_vivos?.pastor_celular || "-"
+    )} · Correo: ${sanitizarTextoPdf(datos_vivos?.pastor_correo || "-")}`,
     18,
-    58
+    58.5
   );
   doc.text(
-    `Pastor Titular Evaluador: ${sanitizarTextoPdf(datos_vivos?.pastor || "Sin asignar")}`,
-    102,
-    58
+    `Líder Congregación: ${sanitizarTextoPdf(datos_vivos?.lider_nombre || "-")} (${sanitizarTextoPdf(
+      datos_vivos?.lider_cargo || "-"
+    )})`,
+    18,
+    64
   );
 
-  const reactivos: string[][] = datos_vivos?.reactivos || [];
+  const reactivos: string[][] = (datos_vivos?.reactivos || []).map((r) => [
+    r[0],
+    r[1],
+    r[2],
+  ]);
 
   autoTable(doc, {
-    startY: 68,
-    head: [["Item", "Criterio de Evaluación Pastoral", "Calificación", "Fundamentación Pastoral"]],
+    startY: 74,
+    head: [["#", "Pregunta / Criterio Ministerial", "Respuesta del Pastor"]],
     body:
       reactivos.length > 0
         ? reactivos
-        : [["-", "Sin respuestas registradas en el formulario F-03", "-", "-"]],
+        : [["-", "Sin respuestas registradas en el formulario F-03", "-"]],
     theme: "grid",
     headStyles: {
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 8,
+      fontSize: 7.8,
       halign: "center",
     },
     bodyStyles: {
-      fontSize: 7.5,
+      fontSize: 7.3,
       textColor: COLOR_TEXTO_OSCURO,
-      cellPadding: 2.5,
+      cellPadding: 2.2,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 12 },
-      1: { fontStyle: "bold", cellWidth: 66 },
-      2: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 28 },
-      3: { cellWidth: 76 },
+      0: { halign: "center", cellWidth: 10 },
+      1: { fontStyle: "bold", cellWidth: 74 },
+      2: { cellWidth: 98 },
     },
-    margin: { left: 14, right: 14, bottom: 48 },
+    margin: { left: 14, right: 14, bottom: 24 },
   });
 
-  // Cuadro de Calificación Final
-  const y_final = Math.min(obtenerLastAutoTableY(doc, 120) + 6, 240);
-  doc.setFillColor(...COLOR_PRIMARIO);
-  doc.roundedRect(14, y_final, 182, 18, 2, 2, "F");
-  doc.setTextColor(255, 255, 255);
+  // Declaración Jurada + Bloque Firma del Pastor y Sello de la Iglesia
+  let y_bloque = obtenerLastAutoTableY(doc, 160) + 6;
+  if (y_bloque > 218) {
+    doc.addPage();
+    y_bloque = 20;
+  }
+
+  doc.setFillColor(...COLOR_GRIS_FONDO);
+  doc.roundedRect(14, y_bloque, 182, 20, 2, 2, "F");
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(14, y_bloque, 182, 20, 2, 2, "D");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9.5);
-  const puntaje_str =
-    datos_vivos?.puntaje !== undefined && datos_vivos?.puntaje !== null
-      ? String(datos_vivos.puntaje)
-      : "0.0 / 20.0";
-  doc.text(
-    `CALIFICACIÓN FINAL MÓDULO 1 (IGLESIA): ${puntaje_str} · ESTADO: ${sanitizarTextoPdf(
-      (datos_vivos?.estado || "PENDIENTE").toUpperCase()
-    )}`,
-    18,
-    y_final + 8
-  );
+  doc.setFontSize(8);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text("III. DECLARACIÓN JURADA", 18, y_bloque + 5.5);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.2);
+  doc.setTextColor(...COLOR_TEXTO_OSCURO);
   doc.text(
-    sanitizarTextoPdf(
-      datos_vivos?.observaciones ||
-        "Certificación pastoral registrada con trazabilidad en el sistema BUMAND."
-    ).slice(0, 110),
+    "Como pastor de la congregación del/la becario, declaro que todos los datos proporcionados son verídicos.",
     18,
-    y_final + 14
+    y_bloque + 10.5
+  );
+  doc.setFont("helvetica", "bold");
+  doc.text(
+    `Pastor: ${sanitizarTextoPdf(
+      datos_vivos?.declara_nombre || datos_vivos?.pastor || "-"
+    )} · C.I.: ${sanitizarTextoPdf(datos_vivos?.declara_ci || "-")} · ${
+      datos_vivos?.declara_conforme ? "[X] Declaración aceptada" : "[ ] Pendiente"
+    }`,
+    18,
+    y_bloque + 16
   );
 
-  agregarPiePaginaYFirmas(doc, false, {
-    nombre_izquierda: datos_vivos?.supervisor_nombre || "Mentor / Supervisor Asignado",
-    cargo_izquierda: "MENTOR ASIGNADO BUMAND",
-  });
+  const y_cajas = y_bloque + 24;
+  // Caja Izquierda: Firma del Pastor
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(...COLOR_PRIMARIO);
+  doc.setLineWidth(0.4);
+  doc.roundedRect(14, y_cajas, 88, 36, 2, 2, "FD");
+  doc.setDrawColor(30, 41, 59);
+  doc.line(24, y_cajas + 22, 92, y_cajas + 22);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text("FIRMA DEL PASTOR", 58, y_cajas + 27, { align: "center" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    sanitizarTextoPdf(datos_vivos?.declara_nombre || datos_vivos?.pastor || ""),
+    58,
+    y_cajas + 31.5,
+    { align: "center", maxWidth: 80 }
+  );
+  doc.text(
+    `C.I.: ${sanitizarTextoPdf(datos_vivos?.declara_ci || "_______________")}`,
+    58,
+    y_cajas + 34.8,
+    { align: "center" }
+  );
+
+  // Caja Derecha: Sello de la Iglesia
+  doc.setFillColor(...COLOR_GRIS_FONDO);
+  doc.setDrawColor(0, 123, 190);
+  doc.roundedRect(108, y_cajas, 88, 36, 2, 2, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text("SELLO DE LA IGLESIA", 152, y_cajas + 6.5, { align: "center" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(6.8);
+  doc.setTextColor(148, 163, 184);
+  doc.text("(Espacio reservado para sello oficial)", 152, y_cajas + 19, { align: "center" });
+  doc.setTextColor(...COLOR_TEXTO_OSCURO);
+  doc.setFontSize(7.2);
+  doc.text("Fecha: ____ / ____ / ________", 152, y_cajas + 32, { align: "center" });
+
+  // Pie de página
+  const total_pags = doc.getNumberOfPages();
+  for (let p = 1; p <= total_pags; p++) {
+    doc.setPage(p);
+    doc.setFillColor(...COLOR_GRIS_FONDO);
+    doc.rect(0, 289, 210, 8, "F");
+    doc.setTextColor(148, 163, 184);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.text(
+      `Formulario F-03 Oficial BUMAN-D · Imprima, haga firmar y sellar en su iglesia y súbalo al sistema · Página ${p} de ${total_pags}`,
+      105,
+      294,
+      { align: "center" }
+    );
+  }
+
   return doc.output("blob");
+}
+
+export async function descargarPdfFormularioF03DesdeDatos(
+  cuerpo: Record<string, unknown>,
+  nombre_archivo: string,
+  datos_respaldo: DatosFormularioF03PdfCliente
+): Promise<void> {
+  let blob: Blob | null = null;
+
+  try {
+    const { clienteApi } = await import("@/lib/cliente-api");
+    const candidato = await clienteApi.descargarBlob("/pdf/evaluacion-f03", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cuerpo),
+      tiempo_espera_ms: 45000,
+    });
+    if (candidato && candidato.size > 0) {
+      const cabecera = await candidato.slice(0, 5).text();
+      if (cabecera === "%PDF-") {
+        blob = candidato;
+      }
+    }
+  } catch {
+    blob = null;
+  }
+
+  if (!blob) {
+    blob = generarPdfFormularioF03(
+      Number(datos_respaldo.becario_id || 1),
+      datos_respaldo
+    );
+  }
+
+  const url = window.URL.createObjectURL(blob);
+  const enlace = document.createElement("a");
+  enlace.href = url;
+  enlace.download = nombre_archivo;
+  document.body.appendChild(enlace);
+  enlace.click();
+  window.URL.revokeObjectURL(url);
+  document.body.removeChild(enlace);
 }
 
 // ============================================================================
@@ -1284,28 +1406,30 @@ export function generarPdfAsistenciaMensual(
 
   agregarMembreteInstitucional(
     doc,
-    "KÁRDEX INDIVIDUAL DE ASISTENCIA Y PUNTUALIDAD MENSUAL",
-    `Registro de Jornadas, Horas Cumplidas y Geocercas WGS84 · Periodo: ${mes}`
+    "INFORME MENSUAL DEL BECARIO UNIVERSITARIO BUMAN-D",
+    `Apoyo al trabajo de Diaconía IFD según convenio de apoyo económico · Periodo: ${mes}`
   );
 
-  // Ficha
+  // Datos personales (alineado con formato físico institucional)
   doc.setFillColor(...COLOR_GRIS_FONDO);
-  doc.roundedRect(14, 36, 182, 24, 2, 2, "F");
+  doc.roundedRect(14, 36, 182, 28, 2, 2, "F");
   doc.setDrawColor(...COLOR_PRIMARIO);
   doc.setLineWidth(0.3);
-  doc.roundedRect(14, 36, 182, 24, 2, 2, "D");
+  doc.roundedRect(14, 36, 182, 28, 2, 2, "D");
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(...COLOR_PRIMARIO);
-  doc.text(`BECARIO: ${becario.nombre.toUpperCase()}`, 18, 42);
+  doc.text("DATOS PERSONALES", 18, 41.5);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7.5);
   doc.setTextColor(...COLOR_TEXTO_OSCURO);
-  doc.text(`C.I.: ${becario.ci} · Carrera: ${becario.carrera} · Sede: ${becario.sede}`, 18, 47);
-  doc.text(`Mentor Asignado: ${becario.supervisor_nombre}`, 18, 52);
-  doc.text(`Horario de Práctica: ${becario.horario_practica}`, 18, 57, { maxWidth: 174 });
+  doc.text(`Nombre: ${becario.nombre} (C.I.: ${becario.ci})`, 18, 46.5);
+  doc.text(`Lugar de apoyo: ${becario.sede}`, 18, 51);
+  doc.text(`Área / Carrera: ${becario.carrera}`, 18, 55.5);
+  doc.text(`Nombre de Encargado(a): ${becario.supervisor_nombre}`, 108, 51);
+  doc.text(`Horario de Práctica: ${becario.horario_practica}`, 18, 60.5, { maxWidth: 174 });
 
   const procesado = procesarRegistrosKardexAsistencia(datos_vivos?.registros || []);
   const filas: string[][] = procesado.registros.map((r, idx) => [
@@ -1313,48 +1437,40 @@ export function generarPdfAsistenciaMensual(
     r.fecha,
     r.tipo_actividad,
     r.hora_inicio,
-    r.hora_fin,
+    r.hora_fin === "—" && r.tipo_actividad !== "Escuela de Líderes" ? "Sin salida" : r.hora_fin,
     r.horas_hms,
-    r.estado,
   ]);
 
   autoTable(doc, {
-    startY: 64,
-    head: [["#", "Fecha", "Tipo / Actividad", "Hora Inicio", "Hora Fin", "Horas Totales", "Estado"]],
+    startY: 68,
+    head: [["NRO.", "FECHA", "TIPO / ACTIVIDAD", "HORA INGRESO", "HORA SALIDA", "TOTAL HORAS"]],
     body:
       filas.length > 0
         ? filas
-        : [["-", "—", "—", "—", "—", "00:00:00", "Sin marcaciones en el periodo"]],
+        : [["-", "—", "Sin marcaciones en el periodo", "—", "—", "00:00:00"]],
     theme: "striped",
     headStyles: {
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 7.3,
+      fontSize: 7.5,
       halign: "center",
     },
     bodyStyles: {
-      fontSize: 7,
+      fontSize: 7.3,
       textColor: COLOR_TEXTO_OSCURO,
-      cellPadding: 1.8,
+      cellPadding: 2,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 8 },
-      1: { halign: "center", cellWidth: 22 },
-      2: { halign: "center", cellWidth: 34 },
-      3: { halign: "center", cellWidth: 22 },
-      4: { halign: "center", cellWidth: 22 },
-      5: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 24 },
-      6: { halign: "center", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 50 },
+      0: { halign: "center", cellWidth: 14 },
+      1: { halign: "center", cellWidth: 28 },
+      2: { halign: "center", cellWidth: 44 },
+      3: { halign: "center", cellWidth: 32 },
+      4: { halign: "center", cellWidth: 32 },
+      5: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 32 },
     },
     margin: { left: 14, right: 14, bottom: 48 },
   });
-
-  const retrasos_count = procesado.registros.filter((r) => r.retraso_min > 0).length;
-  const pct_puntualidad =
-    procesado.registros.length > 0
-      ? (((procesado.registros.length - retrasos_count) / procesado.registros.length) * 100).toFixed(1)
-      : "0.0";
 
   let y_resumen = obtenerLastAutoTableY(doc, 220) + 4;
   if (y_resumen > 244) {
@@ -1363,26 +1479,28 @@ export function generarPdfAsistenciaMensual(
   }
 
   doc.setFillColor(...COLOR_PRIMARIO);
-  doc.roundedRect(14, y_resumen, 182, 14, 2, 2, "F");
+  doc.roundedRect(14, y_resumen, 182, 13, 2, 2, "F");
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
+  doc.setFontSize(8.5);
   doc.text(
-    `TOTAL HORAS CUMPLIDAS: ${procesado.total_horas_hms} · PUNTUALIDAD: ${pct_puntualidad}% · RETRASOS: ${retrasos_count}`,
+    `TOTAL HORAS ACUMULADAS: ${procesado.total_horas_hms}`,
     18,
     y_resumen + 5.5
   );
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
   doc.text(
-    "Horas calculadas al segundo desde Hora Inicio y Hora Fin · Marcaciones validadas con geocerca WGS84.",
+    "Horas calculadas exactamente al segundo desde Hora Ingreso y Hora Salida · Sistema BUMAN-D.",
     18,
-    y_resumen + 10.5
+    y_resumen + 10.2
   );
 
   agregarPiePaginaYFirmas(doc, false, {
-    nombre_izquierda: becario.supervisor_nombre,
-    cargo_izquierda: "MENTOR ASIGNADO BUMAND",
+    nombre_izquierda: becario.nombre,
+    cargo_izquierda: "FIRMA DEL ESTUDIANTE",
+    nombre_derecha: becario.supervisor_nombre,
+    cargo_derecha: "RESPONSABLE ASIGNADO",
   });
   return doc.output("blob");
 }

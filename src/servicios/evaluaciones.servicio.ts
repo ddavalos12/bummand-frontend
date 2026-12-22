@@ -466,6 +466,58 @@ export async function obtenerF03PorBecario(
   );
 }
 
+export interface DocumentoFirmadoF03Metadata {
+  url: string;
+  nombre: string;
+  mime_type?: string;
+  tamano?: string;
+  fecha_subida?: string | null;
+}
+
+export async function subirDocumentoFirmadoF03(
+  archivo: File,
+  opciones?: {
+    becario_id?: number;
+    periodo_id?: number;
+    evaluacion_id?: number;
+  }
+): Promise<{
+  exito: boolean;
+  evaluacion_id: number;
+  becario_id: number;
+  archivo_pdf: string;
+  documento_firmado: DocumentoFirmadoF03Metadata;
+}> {
+  const formData = new FormData();
+  formData.append("archivo", archivo);
+  if (opciones?.becario_id) {
+    formData.append("becario_id", String(opciones.becario_id));
+  }
+  if (opciones?.periodo_id) {
+    formData.append("periodo_id", String(opciones.periodo_id));
+  }
+  if (opciones?.evaluacion_id) {
+    formData.append("evaluacion_id", String(opciones.evaluacion_id));
+  }
+  return clienteApi.post(
+    RUTAS_API.EVALUACIONES.F03_SUBIR_DOCUMENTO_FIRMADO,
+    formData,
+    { tiempo_espera_ms: 30000 }
+  );
+}
+
+export async function obtenerDocumentoFirmadoF03(
+  becario_id: number
+): Promise<{
+  tiene_documento: boolean;
+  evaluacion_id: number | null;
+  becario_id: number;
+  archivo_pdf: string | null;
+  documento_firmado: DocumentoFirmadoF03Metadata | null;
+}> {
+  return clienteApi.get(RUTAS_API.EVALUACIONES.F03_DOCUMENTO_FIRMADO(becario_id));
+}
+
 // ==========================================
 // Periodos, Catálogos y Matriz Semestral
 // ==========================================

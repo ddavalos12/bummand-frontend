@@ -135,6 +135,9 @@ export const RUTAS_API = {
     FORMULARIO_F03: (id: number) => `/evaluaciones/${id}/formulario-f03`,
     F03_NOMINA: '/evaluaciones/f03/nomina',
     F03_BECARIO: (becario_id: number) => `/evaluaciones/f03/becario/${becario_id}`,
+    F03_SUBIR_DOCUMENTO_FIRMADO: '/evaluaciones/f03/subir-documento-firmado',
+    F03_DOCUMENTO_FIRMADO: (becario_id: number) =>
+      `/evaluaciones/f03/becario/${becario_id}/documento-firmado`,
     PERIODOS: '/evaluaciones/periodos',
     PERIODO_POR_ID: (id: number) => `/evaluaciones/periodos/${id}`,
     PERIODO_ESTADO: (id: number) => `/evaluaciones/periodos/${id}/estado`,
@@ -169,6 +172,7 @@ export const RUTAS_API = {
   },
   PDF: {
     EVALUACION: (id: number) => `/pdf/evaluacion/${id}`,
+    EVALUACION_F03: '/pdf/evaluacion-f03',
     EVENTO: (id: number) => `/pdf/evento/${id}`,
     EVALUACION_SEMESTRAL: '/pdf/evaluacion-semestral',
     CORTE_ASISTENCIA: '/pdf/corte-asistencia',

@@ -469,7 +469,11 @@ export default function PaginaInicio() {
                             </BotonJuicy>
                           </DialogTrigger>
                           <DialogContent className="sm:max-w-2xl max-h-[90vh] p-0 border-none bg-transparent shadow-none">
-                            <FormularioF03 becario_id={usuario.becario_id || 1} />
+                            <FormularioF03
+                              becario_id={usuario.becario_id || usuario.id || 1}
+                              nombre_becario_inicial={usuario.nombre}
+                              es_becario={true}
+                            />
                           </DialogContent>
                         </Dialog>
 
