@@ -7,6 +7,7 @@ import {
   formatearSegundosAHhmmss,
   NOMBRES_MESES_LARGO,
   obtenerMesActualLaPaz,
+  obtenerPartesFechaLaPaz,
   obtenerRangoMes,
   obtenerRangoMesActualLaPaz,
 } from "./fechas-institucionales";
@@ -36,6 +37,7 @@ export interface OpcionesFirmaPdfCliente {
   cargo_izquierda?: string;
   nombre_derecha?: string;
   cargo_derecha?: string;
+  y_contenido_fin?: number;
 }
 
 export interface RegistroKardexAsistenciaEntrada {
@@ -71,6 +73,7 @@ export interface RecorridoPdfCliente {
   origen: string;
   destino: string;
   sentido?: string;
+  tipo_actividad?: string;
   tipo_transporte: string;
   costo_pasaje: number;
   monto_reembolso_80: number;
@@ -351,14 +354,18 @@ export function filtrarRecorridosExpedientePeriodo(
 
       const costo = Number(r?.costo_pasaje ?? r?.tarifa ?? 0);
       const subsidio_centavos = Math.round(Math.round(costo * 100) * 80 / 100);
+      const sentido_limpio = r?.sentido || r?.tramo
+        ? sanitizarTextoPdf(r?.sentido || r?.tramo).toUpperCase()
+        : undefined;
       recorridos_vivos.push({
         fecha: fecha_r,
-        origen: sanitizarTextoPdf(r?.origen || "-"),
-        destino: sanitizarTextoPdf(r?.destino || "-"),
-        sentido: r?.sentido || r?.tramo,
+        origen: sanitizarTextoPdf(r?.origen || "-").toUpperCase(),
+        destino: sanitizarTextoPdf(r?.destino || "-").toUpperCase(),
+        sentido: sentido_limpio,
+        tipo_actividad: formatearActividadMayusculasCliente(r?.tipo_actividad || r?.tipoActividad),
         tipo_transporte: sanitizarTextoPdf(
-          r?.medio_transporte || r?.medioTransporte || r?.tipo_transporte || "Minibús"
-        ),
+          r?.medio_transporte || r?.medioTransporte || r?.tipo_transporte || "MINIBÚS"
+        ).toUpperCase(),
         costo_pasaje: costo,
         monto_reembolso_80: Number(r?.monto_reembolso_80 ?? subsidio_centavos / 100),
       });
@@ -369,15 +376,27 @@ export function filtrarRecorridosExpedientePeriodo(
   return recorridos_vivos;
 }
 
-function formatearTipoActividadCliente(tipo?: string | null): string {
-  const norm = String(tipo || "practicas").trim().toLowerCase();
-  if (norm === "escuela_lideres" || norm.includes("lider")) {
-    return "Escuela de Líderes";
+function formatearActividadMayusculasCliente(tipo?: string | null): string {
+  const norm = String(tipo || "practicas")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  if (norm === "practicas" || norm === "practica") {
+    return "PRÁCTICAS";
   }
   if (norm === "acciones_servicio" || norm.includes("servicio")) {
-    return "Acciones de Servicio";
+    return "ACCIONES DE SERVICIO";
   }
-  return "Prácticas";
+  if (norm === "escuela_lideres" || norm.includes("lider")) {
+    return "ESCUELA DE LÍDERES";
+  }
+  return sanitizarTextoPdf(tipo || "PRÁCTICAS").toUpperCase();
+}
+
+function formatearFechaEmisionLaPaz(fecha: Date = new Date()): string {
+  const { dia, mes, ano } = obtenerPartesFechaLaPaz(fecha);
+  return `${String(dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
 }
 
 export function procesarRegistrosKardexAsistencia(
@@ -399,8 +418,15 @@ export function procesarRegistrosKardexAsistencia(
     }
 
     const fecha = String(reg?.fecha || "").slice(0, 10);
-    const tipo_crudo = String(reg?.tipo || reg?.tipo_actividad || "practicas").trim().toLowerCase();
-    const es_lideres = tipo_crudo === "escuela_lideres" || tipo_crudo.includes("lider");
+    const tipo_norm = String(reg?.tipo || reg?.tipo_actividad || "practicas")
+      .trim()
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    if (tipo_norm !== "practicas") {
+      continue;
+    }
+
     const hora_ingreso_raw = String(reg?.hora_ingreso ?? reg?.hora_gps ?? "").trim();
     const hora_salida_raw = String(reg?.hora_salida ?? "").trim();
     const ingreso_valido = hora_ingreso_raw && hora_ingreso_raw !== "-" && hora_ingreso_raw !== "—"
@@ -411,15 +437,13 @@ export function procesarRegistrosKardexAsistencia(
       : "";
 
     if (fecha && ingreso_valido) {
-      const clave_dedup = `${fecha}|${tipo_crudo}|${ingreso_valido}|${salida_valida}`;
+      const clave_dedup = `${fecha}|${tipo_norm}|${ingreso_valido}|${salida_valida}`;
       if (claves_vistas.has(clave_dedup)) continue;
       claves_vistas.add(clave_dedup);
     }
 
     let segundos = 0;
-    if (es_lideres) {
-      segundos = 0;
-    } else if (ingreso_valido && salida_valida) {
+    if (ingreso_valido && salida_valida) {
       segundos = calcularSegundosEntreHoras(ingreso_valido, salida_valida);
     } else if (ingreso_valido && !salida_valida) {
       segundos = 0;
@@ -433,7 +457,7 @@ export function procesarRegistrosKardexAsistencia(
     const retraso_min = Number(reg?.minutos_retraso ?? reg?.retraso_min ?? 0);
     let estado = reg?.estado ? sanitizarTextoPdf(reg.estado) : "";
     if (!estado) {
-      if (!es_lideres && ingreso_valido && !salida_valida) {
+      if (ingreso_valido && !salida_valida) {
         estado = "Sin salida";
       } else if (retraso_min > 0) {
         estado = `Tardanza (+${retraso_min}m)`;
@@ -446,7 +470,7 @@ export function procesarRegistrosKardexAsistencia(
 
     registros.push({
       fecha: fecha || "—",
-      tipo_actividad: formatearTipoActividadCliente(reg?.tipo || reg?.tipo_actividad),
+      tipo_actividad: "PRÁCTICAS",
       hora_inicio: ingreso_valido || "—",
       hora_fin: salida_valida || "—",
       segundos,
@@ -497,7 +521,7 @@ function agregarMembreteInstitucional(
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
-  doc.text("FUNDACIÓN DIACONÍA FRIF-IFD", 14, 11);
+  doc.text("Diaconía FRIF-IFD", 14, 11);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8.5);
@@ -517,12 +541,8 @@ function agregarMembreteInstitucional(
   doc.setFontSize(8);
   doc.text(sanitizarTextoPdf(subtitulo), 14, 32);
 
-  // Fecha y hora de emisión oficial
-  const ahora = new Date();
-  const fecha_emision = `Emisión: ${ahora.toLocaleDateString("es-BO")} ${ahora.toLocaleTimeString(
-    "es-BO",
-    { hour: "2-digit", minute: "2-digit" }
-  )}`;
+  // Fecha de emisión oficial en zona horaria America/La_Paz (DD/MM/YYYY)
+  const fecha_emision = `Emisión: ${formatearFechaEmisionLaPaz()}`;
   doc.text(fecha_emision, ancho_pagina - 14, 32, { align: "right" });
 }
 
@@ -539,15 +559,18 @@ function agregarPiePaginaYFirmas(
   const total_paginas = doc.getNumberOfPages();
   doc.setPage(total_paginas);
 
-  // Si la tabla terminó muy abajo en la última página, saltamos para evitar solapamiento
-  const final_y = obtenerLastAutoTableY(doc, 0);
-  if (final_y > alto_pagina - 36) {
+  // Garantizar espacio generoso arriba de las líneas de firma para firma manuscrita y sello
+  const final_y = Math.max(
+    obtenerLastAutoTableY(doc, 0),
+    opciones_firma?.y_contenido_fin ?? 0
+  );
+  if (final_y > alto_pagina - 50) {
     doc.addPage();
   }
 
   // Bloque de firmas
-  const y_firma = alto_pagina - 26;
-  const ancho_linea = apaisado ? 75 : 58;
+  const y_firma = alto_pagina - 24;
+  const ancho_linea = apaisado ? 75 : 64;
 
   const nombre_izquierda = sanitizarTextoPdf(
     opciones_firma?.nombre_izquierda || "Coordinación de Mentoría BUMAND"
@@ -1230,7 +1253,7 @@ export function generarPdfActaEvento(
 }
 
 // ============================================================================
-// 6. EXPEDIENTE INDIVIDUAL DE RECORRIDOS (80% LIQUIDACIÓN EN CENTAVOS)
+// 6. EXPEDIENTE INDIVIDUAL DE RECORRIDOS (LIQUIDACIÓN 80%)
 // ============================================================================
 export function generarPdfExpedienteRecorridos(
   becario_id: number,
@@ -1249,17 +1272,17 @@ export function generarPdfExpedienteRecorridos(
     carrera: sanitizarTextoPdf(datos_vivos?.becario?.carrera || "Sin especificar"),
     universidad: sanitizarTextoPdf(datos_vivos?.becario?.universidad || "Sin especificar"),
     sede: sanitizarTextoPdf(
-      datos_vivos?.becario?.sede || "Oficina Central Diaconía IFD - El Alto"
+      datos_vivos?.becario?.sede || "Oficina Central Diaconía FRIF-IFD - El Alto"
     ),
     supervisor_nombre: sanitizarTextoPdf(
-      datos_vivos?.becario?.supervisor_nombre || "Mentor / Supervisor Asignado"
+      datos_vivos?.becario?.supervisor_nombre || "Mentor Asignado"
     ),
   };
 
   agregarMembreteInstitucional(
     doc,
-    "FORMULARIO PARA CONTABILIDAD Y RSD — EXPEDIENTE DE PASAJES",
-    `Liquidación mensual del 80% de pasajes sin descuento de multas · Periodo: ${mes}`
+    "FORMULARIO PARA CONTABILIDAD Y RSD — PROGRAMA BUMAND",
+    `Expediente Mensual de Recorridos y Pasajes (80%) · Periodo: ${mes}`
   );
 
   // Ficha del Estudiante
@@ -1281,21 +1304,24 @@ export function generarPdfExpedienteRecorridos(
   doc.text(`Unidad Asignada: ${becario.sede} · Tarifa Aplicada: Transporte Autorizado (80%)`, 18, 52);
   doc.text(`Mentor Asignado: ${becario.supervisor_nombre}`, 18, 57);
 
-  // Tabla de Recorridos Diarios
+  // Tabla de Recorridos Diarios (rutas, calles y actividad en MAYÚSCULAS)
   const recorridos = datos_vivos?.recorridos || [];
   const jornadas: string[][] = recorridos.map((r, idx) => {
     const costo = Number(r.costo_pasaje || 0);
     const subsidio = Number(
       r.monto_reembolso_80 ?? Math.round((Math.round(costo * 100) * 80) / 100) / 100
     );
+    const origen_mayus = sanitizarTextoPdf(r.origen || "-").toUpperCase();
+    const destino_mayus = sanitizarTextoPdf(r.destino || "-").toUpperCase();
     const sentido_etiqueta = r.sentido ? ` (${sanitizarTextoPdf(r.sentido).toUpperCase()})` : "";
+    const actividad_mayus = formatearActividadMayusculasCliente(r.tipo_actividad);
+    const transporte_mayus = sanitizarTextoPdf(r.tipo_transporte || "MINIBÚS").toUpperCase();
     return [
       String(idx + 1),
       String(r.fecha || "").slice(0, 10),
-      `${sanitizarTextoPdf(r.origen || "-")} -> ${sanitizarTextoPdf(
-        r.destino || "-"
-      )}${sentido_etiqueta}`,
-      sanitizarTextoPdf(r.tipo_transporte || "Minibús"),
+      actividad_mayus,
+      `${origen_mayus} -> ${destino_mayus}${sentido_etiqueta}`,
+      transporte_mayus,
       `Bs ${costo.toFixed(2)}`,
       `Bs ${subsidio.toFixed(2)}`,
     ];
@@ -1303,36 +1329,37 @@ export function generarPdfExpedienteRecorridos(
 
   autoTable(doc, {
     startY: 66,
-    head: [["#", "Fecha", "Tramo y Recorrido Declarado", "Transporte", "Tarifa Oficial", "Subsidio (80%)"]],
+    head: [["#", "Fecha", "Actividad", "Tramo y Recorrido Declarado", "Transporte", "Tarifa (100%)", "Subsidio (80%)"]],
     body:
       jornadas.length > 0
         ? jornadas
-        : [["-", "-", "Sin recorridos registrados en el periodo seleccionado", "-", "Bs 0.00", "Bs 0.00"]],
+        : [["-", "-", "PRÁCTICAS", "SIN RECORRIDOS REGISTRADOS EN EL PERIODO SELECCIONADO", "-", "Bs 0.00", "Bs 0.00"]],
     theme: "striped",
     headStyles: {
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 7.5,
+      fontSize: 7.3,
       halign: "center",
     },
     bodyStyles: {
-      fontSize: 6.8,
+      fontSize: 6.7,
       textColor: COLOR_TEXTO_OSCURO,
       cellPadding: 1.5,
     },
     columnStyles: {
       0: { halign: "center", cellWidth: 8 },
-      1: { halign: "center", cellWidth: 20 },
-      2: { cellWidth: 84 },
-      3: { halign: "center", cellWidth: 22 },
-      4: { halign: "right", cellWidth: 24 },
-      5: { halign: "right", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 24 },
+      1: { halign: "center", cellWidth: 19 },
+      2: { halign: "center", fontStyle: "bold", cellWidth: 22 },
+      3: { cellWidth: 71 },
+      4: { halign: "center", cellWidth: 20 },
+      5: { halign: "right", cellWidth: 21 },
+      6: { halign: "right", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 21 },
     },
     margin: { left: 14, right: 14, bottom: 52 },
   });
 
-  // Resumen Financiero al final (en centavos exactos)
+  // Resumen Financiero (80%)
   const total_centavos = recorridos.reduce(
     (acc, r) => acc + Math.round(Number(r.costo_pasaje || 0) * 100),
     0
@@ -1342,41 +1369,65 @@ export function generarPdfExpedienteRecorridos(
   const total_subsidio = subsidio_centavos / 100;
   const liquido_pagable = total_subsidio;
 
-  let y_resumen = obtenerLastAutoTableY(doc, 220) + 4;
-  if (y_resumen > 240) {
+  let y_resumen = obtenerLastAutoTableY(doc, 200) + 4;
+  if (y_resumen > 215) {
     doc.addPage();
     y_resumen = 20;
   }
 
   doc.setFillColor(...COLOR_PRIMARIO);
-  doc.roundedRect(14, y_resumen, 182, 18, 2, 2, "F");
+  doc.roundedRect(14, y_resumen, 182, 16, 2, 2, "F");
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   doc.text(
-    `TOTAL (100%): Bs ${total_gastado.toFixed(2)} (${recorridos.length} Tramos) · 80% RECONOCIDO: Bs ${total_subsidio.toFixed(2)}`,
+    `TOTAL (100%): Bs ${total_gastado.toFixed(2)} (${recorridos.length} Tramos) · RECONOCIDO (80%): Bs ${total_subsidio.toFixed(2)}`,
     18,
-    y_resumen + 6.5
+    y_resumen + 6
   );
-  doc.text(`LÍQUIDO PAGABLE (NETO RSD): Bs ${liquido_pagable.toFixed(2)}`, 18, y_resumen + 12.5);
+  doc.text(`LÍQUIDO PAGABLE (80%): Bs ${liquido_pagable.toFixed(2)}`, 18, y_resumen + 12);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
+  doc.setFontSize(6.8);
   doc.text(
-    "Regla del día 24 verificada · Formulario para Contabilidad y RSD",
+    "Formulario para Contabilidad y RSD · Programa BUMAND",
     192,
-    y_resumen + 12.5,
+    y_resumen + 12,
     { align: "right", maxWidth: 96 }
   );
 
+  // Declaración jurada (solo primera oración)
+  const y_declaracion = y_resumen + 20;
+  doc.setFillColor(...COLOR_GRIS_FONDO);
+  doc.roundedRect(14, y_declaracion, 182, 14, 2, 2, "F");
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.25);
+  doc.roundedRect(14, y_declaracion, 182, 14, 2, 2, "D");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7.5);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text("DECLARACIÓN JURADA:", 18, y_declaracion + 5);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(...COLOR_TEXTO_OSCURO);
+  doc.text(
+    "Declaro bajo juramento que los recorridos y gastos de transporte consignados en el presente formulario son verídicos y corresponden a mis actividades autorizadas en el Programa BUMAND.",
+    18,
+    y_declaracion + 9.5,
+    { maxWidth: 174 }
+  );
+
   agregarPiePaginaYFirmas(doc, false, {
-    nombre_izquierda: becario.supervisor_nombre,
-    cargo_izquierda: "MENTOR ASIGNADO BUMAND",
+    nombre_izquierda: becario.nombre,
+    cargo_izquierda: "Firma del Estudiante",
+    nombre_derecha: becario.supervisor_nombre,
+    cargo_derecha: "Firma y Sello del Mentor",
+    y_contenido_fin: y_declaracion + 14,
   });
   return doc.output("blob");
 }
 
 // ============================================================================
-// 7. KÁRDEX INDIVIDUAL DE ASISTENCIA MENSUAL
+// 7. KÁRDEX INDIVIDUAL DE ASISTENCIA MENSUAL (SOLO PRÁCTICAS)
 // ============================================================================
 export function generarPdfAsistenciaMensual(
   becario_id: number,
@@ -1393,10 +1444,10 @@ export function generarPdfAsistenciaMensual(
     ci: sanitizarTextoPdf(datos_vivos?.becario?.ci || "S/N"),
     carrera: sanitizarTextoPdf(datos_vivos?.becario?.carrera || "Sin especificar"),
     sede: sanitizarTextoPdf(
-      datos_vivos?.becario?.sede || "Oficina Central Diaconía IFD - El Alto"
+      datos_vivos?.becario?.sede || "Oficina Central Diaconía FRIF-IFD - El Alto"
     ),
     supervisor_nombre: sanitizarTextoPdf(
-      datos_vivos?.becario?.supervisor_nombre || "Mentor / Supervisor Asignado"
+      datos_vivos?.becario?.supervisor_nombre || "Mentor Asignado"
     ),
     horario_practica: sanitizarTextoPdf(
       datos_vivos?.becario?.horario_practica ||
@@ -1407,7 +1458,7 @@ export function generarPdfAsistenciaMensual(
   agregarMembreteInstitucional(
     doc,
     "INFORME MENSUAL DEL BECARIO UNIVERSITARIO BUMAN-D",
-    `Apoyo al trabajo de Diaconía IFD según convenio de apoyo económico · Periodo: ${mes}`
+    `Apoyo al trabajo de Diaconía FRIF-IFD según convenio de apoyo económico · Periodo: ${mes}`
   );
 
   // Datos personales (alineado con formato físico institucional)
@@ -1428,26 +1479,25 @@ export function generarPdfAsistenciaMensual(
   doc.text(`Nombre: ${becario.nombre} (C.I.: ${becario.ci})`, 18, 46.5);
   doc.text(`Lugar de apoyo: ${becario.sede}`, 18, 51);
   doc.text(`Área / Carrera: ${becario.carrera}`, 18, 55.5);
-  doc.text(`Nombre de Encargado(a): ${becario.supervisor_nombre}`, 108, 51);
+  doc.text(`Mentor Asignado: ${becario.supervisor_nombre}`, 108, 51);
   doc.text(`Horario de Práctica: ${becario.horario_practica}`, 18, 60.5, { maxWidth: 174 });
 
   const procesado = procesarRegistrosKardexAsistencia(datos_vivos?.registros || []);
   const filas: string[][] = procesado.registros.map((r, idx) => [
     String(idx + 1),
     r.fecha,
-    r.tipo_actividad,
     r.hora_inicio,
-    r.hora_fin === "—" && r.tipo_actividad !== "Escuela de Líderes" ? "Sin salida" : r.hora_fin,
+    r.hora_fin === "—" ? "Sin salida" : r.hora_fin,
     r.horas_hms,
   ]);
 
   autoTable(doc, {
     startY: 68,
-    head: [["NRO.", "FECHA", "TIPO / ACTIVIDAD", "HORA INGRESO", "HORA SALIDA", "TOTAL HORAS"]],
+    head: [["NRO.", "FECHA", "HORA INGRESO", "HORA SALIDA", "TOTAL HORAS"]],
     body:
       filas.length > 0
         ? filas
-        : [["-", "—", "Sin marcaciones en el periodo", "—", "—", "00:00:00"]],
+        : [["-", "—", "Sin marcaciones de prácticas en el periodo", "—", "00:00:00"]],
     theme: "striped",
     headStyles: {
       fillColor: COLOR_PRIMARIO,
@@ -1462,45 +1512,54 @@ export function generarPdfAsistenciaMensual(
       cellPadding: 2,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 14 },
-      1: { halign: "center", cellWidth: 28 },
-      2: { halign: "center", cellWidth: 44 },
-      3: { halign: "center", cellWidth: 32 },
-      4: { halign: "center", cellWidth: 32 },
-      5: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 32 },
+      0: { halign: "center", cellWidth: 16 },
+      1: { halign: "center", cellWidth: 42 },
+      2: { halign: "center", cellWidth: 42 },
+      3: { halign: "center", cellWidth: 42 },
+      4: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 40 },
     },
-    margin: { left: 14, right: 14, bottom: 48 },
+    margin: { left: 14, right: 14, bottom: 52 },
   });
 
-  let y_resumen = obtenerLastAutoTableY(doc, 220) + 4;
-  if (y_resumen > 244) {
+  const META_MENSUAL_SEGUNDOS = 36 * 3600;
+  const porcentaje_meta = Math.round((procesado.total_segundos / META_MENSUAL_SEGUNDOS) * 100);
+
+  let y_resumen = obtenerLastAutoTableY(doc, 220) + 5;
+  if (y_resumen > 230) {
     doc.addPage();
     y_resumen = 20;
   }
 
   doc.setFillColor(...COLOR_PRIMARIO);
-  doc.roundedRect(14, y_resumen, 182, 13, 2, 2, "F");
+  doc.roundedRect(14, y_resumen, 182, 14, 2, 2, "F");
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   doc.text(
-    `TOTAL HORAS ACUMULADAS: ${procesado.total_horas_hms}`,
+    `Total Horas de Prácticas: ${procesado.total_horas_hms}`,
     18,
-    y_resumen + 5.5
+    y_resumen + 6
+  );
+  doc.text(
+    `Meta Mensual: 36:00:00 (${porcentaje_meta}%)`,
+    192,
+    y_resumen + 6,
+    { align: "right" }
   );
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
   doc.text(
-    "Horas calculadas exactamente al segundo desde Hora Ingreso y Hora Salida · Sistema BUMAN-D.",
+    "Horas calculadas al segundo desde Hora Ingreso y Hora Salida (exclusivo Prácticas) · Programa BUMAN-D.",
     18,
-    y_resumen + 10.2
+    y_resumen + 11
   );
 
   agregarPiePaginaYFirmas(doc, false, {
     nombre_izquierda: becario.nombre,
-    cargo_izquierda: "FIRMA DEL ESTUDIANTE",
+    cargo_izquierda: "Firma del Estudiante",
     nombre_derecha: becario.supervisor_nombre,
-    cargo_derecha: "RESPONSABLE ASIGNADO",
+    cargo_derecha: "Firma y Sello del Mentor",
+    y_contenido_fin: y_resumen + 14,
   });
   return doc.output("blob");
 }
@@ -2671,8 +2730,11 @@ export async function descargarPdfConResiliencia(
             sede: raw_bec?.lugar_practica?.nombre || raw_bec?.ubicacion,
             supervisor_nombre:
               raw_bec?.supervisor?.nombre ||
+              raw_bec?.supervisor_nombre ||
+              raw_bec?.mentor?.nombre ||
+              raw_bec?.mentor_nombre ||
               params?.supervisor_nombre ||
-              "Mentor / Supervisor Asignado",
+              "Mentor Asignado",
           };
 
           const solicitudes =
@@ -2701,7 +2763,7 @@ export async function descargarPdfConResiliencia(
               .get<any>(`/becarios/${id_becario}`)
               .catch(() => clienteApi.get<any>("/becarios/me")),
             clienteApi.get<any[]>(
-              `/asistencia?becario_id=${id_becario}&fecha_inicio=${encodeURIComponent(
+              `/asistencia?becario_id=${id_becario}&tipo=practicas&fecha_inicio=${encodeURIComponent(
                 ini
               )}&fecha_fin=${encodeURIComponent(fin)}`
             ),
@@ -2722,8 +2784,11 @@ export async function descargarPdfConResiliencia(
               sede: raw_bec?.lugar_practica?.nombre || raw_bec?.ubicacion,
               supervisor_nombre:
                 raw_bec?.supervisor?.nombre ||
+                raw_bec?.supervisor_nombre ||
+                raw_bec?.mentor?.nombre ||
+                raw_bec?.mentor_nombre ||
                 params?.supervisor_nombre ||
-                "Mentor / Supervisor Asignado",
+                "Mentor Asignado",
               horario_practica,
             },
             registros: registros_raw,
