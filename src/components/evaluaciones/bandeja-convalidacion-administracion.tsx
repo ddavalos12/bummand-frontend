@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { clienteApi } from "@/lib/cliente-api";
+import { extraerNombreArchivoDeUrl } from "@/lib/archivos";
 import { useTiempoReal } from "@/hooks/use-tiempo-real";
 import { BotonesAccionEvaluacion } from "./botones-accion-evaluacion";
 
@@ -66,11 +67,13 @@ export interface ItemConvalidacionAdmin {
 export interface BandejaConvalidacionAdministracionProps {
   alAbrirVisor: (titulo: string, nombre_archivo: string, url: string) => void;
   alConvalidarOficial?: (evaluacion_id: number) => void;
+  alCargarConteoDocumentos?: (conteo: number) => void;
 }
 
 export function BandejaConvalidacionAdministracion({
   alAbrirVisor,
   alConvalidarOficial,
+  alCargarConteoDocumentos,
 }: BandejaConvalidacionAdministracionProps) {
   const [registros, set_registros] = useState<ItemConvalidacionAdmin[]>([]);
   const [filtro_estado, set_filtro_estado] = useState<
@@ -100,14 +103,50 @@ export function BandejaConvalidacionAdministracion({
               ? "pre_evaluado"
               : "en_revision_supervisor";
 
+          const docs_form = (datos_form.documentos || {}) as Record<string, any>;
           const record_url =
             ev.archivo_record_academico ||
+            ev.record_academico ||
             datos_form.archivo_record_academico ||
+            datos_form.record_academico_url ||
+            (typeof datos_form.record_academico === "string"
+              ? datos_form.record_academico
+              : datos_form.record_academico?.url) ||
+            docs_form.kardex?.url ||
+            docs_form.record_academico?.url ||
             "";
           const historial_url =
             ev.archivo_historial_academico ||
+            ev.historial_academico ||
             datos_form.archivo_historial_academico ||
-            record_url;
+            datos_form.historial_academico_url ||
+            (typeof datos_form.historial_academico === "string"
+              ? datos_form.historial_academico
+              : datos_form.historial_academico?.url) ||
+            docs_form.programacion_nueva?.url ||
+            docs_form.historial_academico?.url ||
+            "";
+
+          const record_nombre =
+            datos_form.record_academico_nombre ||
+            (typeof datos_form.record_academico === "object"
+              ? datos_form.record_academico?.nombre
+              : "") ||
+            docs_form.kardex?.nombre ||
+            docs_form.record_academico?.nombre ||
+            (record_url
+              ? extraerNombreArchivoDeUrl(record_url, "Record_Academico.pdf")
+              : "");
+          const historial_nombre =
+            datos_form.historial_academico_nombre ||
+            (typeof datos_form.historial_academico === "object"
+              ? datos_form.historial_academico?.nombre
+              : "") ||
+            docs_form.programacion_nueva?.nombre ||
+            docs_form.historial_academico?.nombre ||
+            (historial_url
+              ? extraerNombreArchivoDeUrl(historial_url, "Historial_Academico.pdf")
+              : "");
 
           return {
             evaluacion_id: Number(ev.id ?? idx + 1),
@@ -122,14 +161,11 @@ export function BandejaConvalidacionAdministracion({
             promedio_original: prom_orig,
             hubo_edicion_supervisor: Boolean(datos_form.hubo_edicion_supervisor),
             periodo_nombre: per.nombre || "",
-            record_academico_nombre:
-              datos_form.record_academico_nombre || "",
+            record_academico_nombre: record_nombre,
             record_academico_url: record_url,
-            historial_academico_nombre:
-              datos_form.historial_academico_nombre || "",
+            historial_academico_nombre: historial_nombre,
             historial_academico_url: historial_url,
-            kardex_nombre:
-              datos_form.record_academico_nombre || "",
+            kardex_nombre: record_nombre,
             kardex_url: record_url,
             programacion_nombre:
               datos_form.programacion_nombre || "",
@@ -148,13 +184,27 @@ export function BandejaConvalidacionAdministracion({
         });
 
         set_registros(mapeados);
+        if (alCargarConteoDocumentos) {
+          const becarios_con_doc = new Set(
+            mapeados
+              .filter((m) => Boolean(m.record_academico_url || m.historial_academico_url))
+              .map((m) => m.becario_id || m.evaluacion_id)
+          );
+          const conteo_api =
+            typeof res?.documentos_recibidos === "number"
+              ? res.documentos_recibidos
+              : becarios_con_doc.size;
+          alCargarConteoDocumentos(conteo_api);
+        }
       } else {
         set_registros([]);
+        alCargarConteoDocumentos?.(0);
       }
     } catch {
       set_registros([]);
+      alCargarConteoDocumentos?.(0);
     }
-  }, []);
+  }, [alCargarConteoDocumentos]);
 
   useEffect(() => {
     cargarPendientesAdministracion();
@@ -403,37 +453,49 @@ export function BandejaConvalidacionAdministracion({
                     <TableCell className="text-center">
                       <div className="flex items-center justify-center gap-1.5 flex-wrap">
                         {/* Botón 1: Récord Académico */}
-                        {nombre_record && (
+                        {url_record ? (
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
                             onClick={() =>
-                              alAbrirVisor(`Récord Académico - ${item.nombre}`, nombre_record, url_record)
+                              alAbrirVisor(
+                                `Récord Académico - ${item.nombre}`,
+                                nombre_record || "Record_Academico.pdf",
+                                url_record
+                              )
                             }
-                            className="h-7 px-2 text-[10px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg gap-1 border border-rose-200"
+                            className="h-7 px-2.5 text-[10px] font-bold text-[#035683] bg-[#007BBE]/10 hover:bg-[#007BBE]/20 rounded-xl gap-1 border border-[#007BBE]/30 cursor-pointer"
                             title="Visualizar Récord Académico Semestral"
                           >
-                            <FileCheck className="w-3 h-3 text-rose-600" /> Récord Académico
+                            <FileCheck className="w-3 h-3 text-[#007BBE]" /> Ver Récord
                           </Button>
+                        ) : (
+                          <Badge variant="outline" className="text-[9px] text-slate-400 border-dashed rounded-full">
+                            Récord pendiente
+                          </Badge>
                         )}
 
                         {/* Botón 2: Historial Académico */}
-                        {nombre_historial ? (
+                        {url_historial ? (
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
                             onClick={() =>
-                              alAbrirVisor(`Historial Académico - ${item.nombre}`, nombre_historial, url_historial || url_record)
+                              alAbrirVisor(
+                                `Historial Académico - ${item.nombre}`,
+                                nombre_historial || "Historial_Academico.pdf",
+                                url_historial
+                              )
                             }
-                            className="h-7 px-2 text-[10px] font-bold text-[#035683] bg-sky-50 hover:bg-sky-100 rounded-lg gap-1 border border-[#00ABBD]/40"
+                            className="h-7 px-2.5 text-[10px] font-bold text-[#035683] bg-[#00ABBD]/10 hover:bg-[#00ABBD]/20 rounded-xl gap-1 border border-[#00ABBD]/40 cursor-pointer"
                             title="Visualizar Historial Académico Consolidado"
                           >
-                            <BookOpen className="w-3 h-3 text-[#00ABBD]" /> Historial Académico
+                            <BookOpen className="w-3 h-3 text-[#00ABBD]" /> Ver Historial
                           </Button>
                         ) : (
-                          <Badge variant="outline" className="text-[9px] text-slate-400 border-dashed">
+                          <Badge variant="outline" className="text-[9px] text-slate-400 border-dashed rounded-full">
                             Historial pendiente
                           </Badge>
                         )}
@@ -495,30 +557,38 @@ export function BandejaConvalidacionAdministracion({
                         }
                         alRevisar={() =>
                           alAbrirVisor(
-                            `Récord Académico - ${item.nombre}`,
-                            nombre_record,
                             url_record
+                              ? `Récord Académico - ${item.nombre}`
+                              : `Historial Académico - ${item.nombre}`,
+                            url_record
+                              ? nombre_record || "Record_Academico.pdf"
+                              : nombre_historial || "Historial_Academico.pdf",
+                            url_record || url_historial || ""
                           )
                         }
-                        titulo_revisar="Inspeccionar Récord Académico oficial del becario"
+                        titulo_revisar="Visualizar documento académico oficial del becario"
                         texto_pendiente="Aprobar"
                         titulo_pendiente="Convalidar directamente sin requerir filtro intermedio del supervisor"
                         alEjecutarPendiente={() => convalidarOficialmente(item)}
                         texto_completado="Aprobado"
-                        titulo_completado="Evaluación convalidada oficialmente — clic para revisar documento"
+                        titulo_completado="Evaluación convalidada oficialmente — clic para visualizar documento"
                         alHacerClicCompletado={() =>
                           alAbrirVisor(
-                            `Récord Académico - ${item.nombre}`,
-                            nombre_record,
                             url_record
+                              ? `Récord Académico - ${item.nombre}`
+                              : `Historial Académico - ${item.nombre}`,
+                            url_record
+                              ? nombre_record || "Record_Academico.pdf"
+                              : nombre_historial || "Historial_Academico.pdf",
+                            url_record || url_historial || ""
                           )
                         }
                         texto_observado="Observado"
                         alHacerClicObservado={() =>
                           alAbrirVisor(
-                            `Récord Académico Observado - ${item.nombre}`,
-                            nombre_record,
-                            url_record
+                            `Documento Académico Observado - ${item.nombre}`,
+                            nombre_record || nombre_historial || "Documento_Academico.pdf",
+                            url_record || url_historial || ""
                           )
                         }
                         cargando={convalidando_id === item.evaluacion_id}

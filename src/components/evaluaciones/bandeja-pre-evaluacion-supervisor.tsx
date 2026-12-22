@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { clienteApi } from "@/lib/cliente-api";
+import { extraerNombreArchivoDeUrl } from "@/lib/archivos";
 import { usarBecariosDesignadosMentor } from "@/lib/filtro-mentor";
 import { InsigniaBecariosDesignados } from "@/components/ui/insignia-becarios-designados";
 import { BotonesAccionEvaluacion } from "./botones-accion-evaluacion";
@@ -104,26 +105,58 @@ export function BandejaPreEvaluacionSupervisor({
           set_registros([]);
           return;
         }
-        const mapeados: BecarioPendientePreEvaluacion[] = res.map((ev: any, idx: number) => ({
-          evaluacion_id: Number(ev.id || ev.evaluacion_id || idx + 1),
-          becario_id: Number(ev.becario_id || ev.becario?.id || 0),
-          nombre: ev.becario?.usuario?.nombre || ev.becario?.nombre || ev.nombre || `Becario ${idx + 1}`,
-          ci: String(ev.becario?.ci || ev.ci || ""),
-          carrera: ev.becario?.carrera || ev.carrera || "",
-          universidad: ev.becario?.universidad || ev.universidad || "",
-          periodo: ev.periodo?.nombre || ev.periodo || "",
-          promedio_estudiante: Number(ev.puntaje ?? ev.promedio_estudiante ?? 0),
-          materias: Array.isArray(ev.materias) && ev.materias.length > 0 ? ev.materias : [],
-          kardex_nombre: ev.kardex_nombre || "",
-          kardex_url: ev.kardex_url || "",
-          programacion_nombre: ev.programacion_nombre || "",
-          programacion_url: ev.programacion_url || "",
-          estado: (ev.estado || "en_revision_supervisor") as BecarioPendientePreEvaluacion["estado"],
-          fecha_envio: ev.creado_en ? String(ev.creado_en).split("T")[0] : "",
-          observaciones_estudiante: ev.observaciones || undefined,
-          supervisor_id: ev.becario?.supervisor_id ?? ev.becario?.supervisor?.id ?? null,
-          supervisor_nombre: ev.becario?.supervisor?.nombre ?? ev.becario?.supervisor?.usuario?.nombre ?? null,
-        }));
+        const mapeados: BecarioPendientePreEvaluacion[] = res.map((ev: any, idx: number) => {
+          const datos_form = ev.datos_formulario || {};
+          const docs_form = (datos_form.documentos || {}) as Record<string, any>;
+          const kardex_url =
+            ev.archivo_record_academico ||
+            ev.record_academico ||
+            ev.kardex_url ||
+            datos_form.archivo_record_academico ||
+            docs_form.kardex?.url ||
+            "";
+          const historial_url =
+            ev.archivo_historial_academico ||
+            ev.historial_academico ||
+            ev.programacion_url ||
+            datos_form.archivo_historial_academico ||
+            docs_form.programacion_nueva?.url ||
+            "";
+
+          return {
+            evaluacion_id: Number(ev.id || ev.evaluacion_id || idx + 1),
+            becario_id: Number(ev.becario_id || ev.becario?.id || 0),
+            nombre:
+              ev.becario?.nombre_completo ||
+              ev.becario?.usuario?.nombre ||
+              ev.becario?.nombre ||
+              ev.nombre ||
+              `Becario ${idx + 1}`,
+            ci: String(ev.becario?.ci || ev.ci || ""),
+            carrera: ev.becario?.carrera || ev.carrera || "",
+            universidad: ev.becario?.universidad || ev.universidad || "",
+            periodo: ev.periodo?.nombre || ev.periodo || "",
+            promedio_estudiante: Number(ev.promedio_academico ?? ev.puntaje ?? ev.promedio_estudiante ?? 0),
+            materias: Array.isArray(ev.materias) && ev.materias.length > 0 ? ev.materias : [],
+            kardex_nombre:
+              ev.kardex_nombre ||
+              datos_form.record_academico_nombre ||
+              docs_form.kardex?.nombre ||
+              (kardex_url ? extraerNombreArchivoDeUrl(kardex_url, "Record_Academico.pdf") : ""),
+            kardex_url,
+            programacion_nombre:
+              ev.programacion_nombre ||
+              datos_form.historial_academico_nombre ||
+              docs_form.programacion_nueva?.nombre ||
+              (historial_url ? extraerNombreArchivoDeUrl(historial_url, "Historial_Academico.pdf") : ""),
+            programacion_url: historial_url,
+            estado: (ev.estado || "en_revision_supervisor") as BecarioPendientePreEvaluacion["estado"],
+            fecha_envio: ev.creado_en ? String(ev.creado_en).split("T")[0] : "",
+            observaciones_estudiante: ev.observaciones || undefined,
+            supervisor_id: ev.becario?.supervisor_id ?? ev.becario?.supervisor?.id ?? null,
+            supervisor_nombre: ev.becario?.supervisor?.nombre ?? ev.becario?.supervisor?.usuario?.nombre ?? null,
+          };
+        });
         set_registros(mapeados);
       })
       .catch(() => {

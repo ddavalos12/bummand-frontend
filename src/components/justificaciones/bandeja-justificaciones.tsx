@@ -26,6 +26,10 @@ import {
 } from "lucide-react";
 import { clienteApi } from "@/lib/cliente-api";
 import { resolverUrlArchivo, esArchivoImagen, esArchivoPdf } from "@/lib/archivos";
+import {
+  ModalVisorArchivoEstandar,
+  useVisorArchivoEstandar,
+} from "@/components/comunes/visor-archivo-estandar";
 import { useConsulta } from "@/hooks/useConsulta";
 import { useTiempoReal } from "@/hooks/useTiempoReal";
 import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
@@ -135,6 +139,7 @@ export function BandejaJustificaciones() {
   const [termino_busqueda, set_termino_busqueda] = useState<string>("");
 
   // Modales
+  const visor_archivo = useVisorArchivoEstandar();
   const [justificacion_rechazo, set_justificacion_rechazo] = useState<JustificacionIncidencia | null>(null);
   const [observacion_rechazo, set_observacion_rechazo] = useState<string>("");
   const [justificacion_detalle, set_justificacion_detalle] = useState<JustificacionIncidencia | null>(null);
@@ -1164,22 +1169,36 @@ export function BandejaJustificaciones() {
                           src={url_prueba_resuelta}
                           alt={nombre_prueba}
                           onError={() => set_url_imagen_fallida(url_prueba_resuelta)}
-                          className="max-h-64 mx-auto rounded-lg object-contain shadow-xs border border-slate-200 bg-white"
+                          onClick={() =>
+                            visor_archivo.abrirVisor({
+                              url: justificacion_detalle.archivo_prueba_url,
+                              titulo: `Comprobante de Justificación — ${justificacion_detalle.becario_nombre}`,
+                              nombre_archivo: nombre_prueba,
+                              subtitulo: justificacion_detalle.fecha_incidencia,
+                            })
+                          }
+                          className="max-h-64 mx-auto rounded-lg object-contain shadow-xs border border-slate-200 bg-white cursor-pointer hover:opacity-95 transition-opacity"
                         />
                         <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1">
                           <p className="text-[11px] text-muted-foreground font-mono break-all text-left">
                             {nombre_prueba}
                           </p>
-                          <a
-                            href={url_prueba_resuelta}
-                            download={nombre_prueba}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1.5 h-7 px-3 text-[11px] font-semibold rounded-lg bg-[#035683] text-white hover:bg-[#035683]/90 transition-colors shrink-0"
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() =>
+                              visor_archivo.abrirVisor({
+                                url: justificacion_detalle.archivo_prueba_url,
+                                titulo: `Comprobante de Justificación — ${justificacion_detalle.becario_nombre}`,
+                                nombre_archivo: nombre_prueba,
+                                subtitulo: justificacion_detalle.fecha_incidencia,
+                              })
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-[11px] font-semibold rounded-xl bg-[#007BBE] text-white hover:bg-[#035683] transition-colors shrink-0 cursor-pointer"
                           >
-                            <Download className="w-3.5 h-3.5" />
-                            Abrir / Descargar
-                          </a>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Visualizar</span>
+                          </Button>
                         </div>
                       </div>
                     ) : prueba_es_imagen ? (
@@ -1193,20 +1212,28 @@ export function BandejaJustificaciones() {
                               {nombre_prueba}
                             </p>
                             <p className="text-[11px] text-amber-800 mt-0.5">
-                              No se pudo previsualizar la imagen adjunta porque el archivo ya no está disponible en el servidor.
+                              No se pudo cargar la miniatura. Abre el visor institucional para verificar disponibilidad.
                             </p>
                           </div>
                         </div>
                         {url_prueba_resuelta && (
-                          <a
-                            href={url_prueba_resuelta}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-lg border border-amber-300 bg-white text-amber-900 hover:bg-amber-100 transition-colors shrink-0"
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              visor_archivo.abrirVisor({
+                                url: justificacion_detalle.archivo_prueba_url,
+                                titulo: `Comprobante de Justificación — ${justificacion_detalle.becario_nombre}`,
+                                nombre_archivo: nombre_prueba,
+                                subtitulo: justificacion_detalle.fecha_incidencia,
+                              })
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-xl border border-amber-300 bg-white text-amber-900 hover:bg-amber-100 transition-colors shrink-0 cursor-pointer"
                           >
-                            <Download className="w-3.5 h-3.5" />
-                            Intentar abrir
-                          </a>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Visualizar</span>
+                          </Button>
                         )}
                       </div>
                     ) : (
@@ -1225,16 +1252,22 @@ export function BandejaJustificaciones() {
                           </div>
                         </div>
                         {url_prueba_resuelta && (
-                          <a
-                            href={url_prueba_resuelta}
-                            download={nombre_prueba}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-lg bg-[#035683] text-white hover:bg-[#035683]/90 transition-colors shrink-0"
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() =>
+                              visor_archivo.abrirVisor({
+                                url: justificacion_detalle.archivo_prueba_url,
+                                titulo: `Comprobante de Justificación — ${justificacion_detalle.becario_nombre}`,
+                                nombre_archivo: nombre_prueba,
+                                subtitulo: justificacion_detalle.fecha_incidencia,
+                              })
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-semibold rounded-xl bg-[#007BBE] text-white hover:bg-[#035683] transition-colors shrink-0 cursor-pointer"
                           >
-                            <Download className="w-3.5 h-3.5" />
-                            Abrir / Descargar
-                          </a>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Visualizar</span>
+                          </Button>
                         )}
                       </div>
                     )}
@@ -1409,6 +1442,7 @@ export function BandejaJustificaciones() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ModalVisorArchivoEstandar {...visor_archivo.modal_props} />
     </div>
   );
 }

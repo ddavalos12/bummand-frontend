@@ -32,7 +32,10 @@ import {
   Loader2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { resolverUrlArchivo } from "@/lib/archivos";
+import {
+  ModalVisorArchivoEstandar,
+  useVisorArchivoEstandar,
+} from "@/components/comunes/visor-archivo-estandar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -123,6 +126,7 @@ export function EscuelaLideresClassroom({
   alActualizarNotaModulo4,
 }: EscuelaLideresClassroomProps) {
   const { es_mentor, filtrarPorMentor } = usarBecariosDesignadosMentor();
+  const visor_archivo = useVisorArchivoEstandar();
   const [becarios_crudos, set_becarios_crudos] =
     useState<BecarioSelectorItem[]>([]);
 
@@ -1266,17 +1270,23 @@ export function EscuelaLideresClassroom({
                       onClick={(e) => e.stopPropagation()}
                     >
                       {tarea.lecturas_pdf?.map((pdf, idx_pdf) => (
-                        <a
+                        <button
                           key={`pdf-${idx_pdf}`}
-                          href={resolverUrlArchivo(pdf.url)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[10px] font-semibold max-w-[180px] truncate"
-                          title={`Lectura PDF: ${pdf.nombre}`}
+                          type="button"
+                          onClick={() =>
+                            visor_archivo.abrirVisor({
+                              url: pdf.url,
+                              titulo: `Material de Lectura — ${tarea.titulo}`,
+                              nombre_archivo: pdf.nombre,
+                              subtitulo: tarea.modulo_tematico,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[10px] font-semibold max-w-[180px] truncate cursor-pointer"
+                          title={`Visualizar lectura: ${pdf.nombre}`}
                         >
                           <FileText className="w-3 h-3 shrink-0" />
                           <span className="truncate">{pdf.nombre}</span>
-                        </a>
+                        </button>
                       ))}
                       {tarea.enlaces_lectura?.map((enlace, idx_link) => (
                         <a
@@ -1537,15 +1547,20 @@ export function EscuelaLideresClassroom({
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <a
-                            href={resolverUrlArchivo(pdf.url)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="p-1 text-[#007BBE] hover:bg-sky-50 rounded-md"
-                            title="Ver PDF"
+                          <button
+                            type="button"
+                            onClick={() =>
+                              visor_archivo.abrirVisor({
+                                url: pdf.url,
+                                titulo: "Vista Previa de Material de Lectura",
+                                nombre_archivo: pdf.nombre,
+                              })
+                            }
+                            className="p-1 text-[#007BBE] hover:bg-sky-50 rounded-md cursor-pointer"
+                            title="Visualizar documento"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                          </a>
+                          </button>
                           <button
                             type="button"
                             onClick={() =>
@@ -1706,16 +1721,22 @@ export function EscuelaLideresClassroom({
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       {tarea_activa.lecturas_pdf?.map((pdf, idx) => (
-                        <a
+                        <button
                           key={`modal-pdf-${idx}`}
-                          href={resolverUrlArchivo(pdf.url)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold"
+                          type="button"
+                          onClick={() =>
+                            visor_archivo.abrirVisor({
+                              url: pdf.url,
+                              titulo: `Lectura Adjunta — ${tarea_activa.titulo}`,
+                              nombre_archivo: pdf.nombre,
+                              subtitulo: tarea_activa.modulo_tematico,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
                         >
                           <FileText className="w-3.5 h-3.5" />
                           <span>{pdf.nombre}</span>
-                        </a>
+                        </button>
                       ))}
                       {tarea_activa.enlaces_lectura?.map((link, idx) => (
                         <a
@@ -1754,15 +1775,24 @@ export function EscuelaLideresClassroom({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <a
-                        href={archivo_entrega_url ? resolverUrlArchivo(archivo_entrega_url) : "#"}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center justify-center h-8 px-3 text-xs font-bold text-[#035683] hover:bg-[#035683]/10 rounded-lg border border-[#035683]/30 gap-1.5"
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!archivo_entrega_url}
+                        onClick={() =>
+                          visor_archivo.abrirVisor({
+                            url: archivo_entrega_url,
+                            titulo: `Evidencia de Tarea #${tarea_activa.numero} — ${nombre_becario_activo}`,
+                            nombre_archivo: archivo_entrega_nombre,
+                            subtitulo: tarea_activa.titulo,
+                          })
+                        }
+                        className="inline-flex items-center justify-center h-8 px-3 text-xs font-bold text-[#035683] hover:bg-[#035683]/10 rounded-xl border border-[#035683]/30 gap-1.5 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
-                        Ver Evidencia
-                      </a>
+                        <span>Visualizar</span>
+                      </Button>
 
                       {!es_supervisor_o_admin && (
                         <label className="cursor-pointer">
@@ -1971,6 +2001,7 @@ export function EscuelaLideresClassroom({
           </DialogContent>
         </Dialog>
       )}
+      <ModalVisorArchivoEstandar {...visor_archivo.modal_props} />
     </div>
   );
 }

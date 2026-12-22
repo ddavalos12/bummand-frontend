@@ -31,6 +31,7 @@ import {
 import { toast } from "sonner";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import { ModalVisorArchivoEstandar } from "@/components/comunes/visor-archivo-estandar";
 
 export interface ModalVisorDocumentoProps {
   abierto: boolean;
@@ -68,10 +69,27 @@ export function ModalVisorDocumentoBecario({
   const [zoom, set_zoom] = useState(100);
   const es_carnet = tipo === "carnet";
 
-  const url_archivo = es_carnet ? becario.url_carnet : becario.url_kardex;
+  const url_archivo = (es_carnet ? becario.url_carnet : becario.url_kardex)?.trim() || "";
   const nombre_archivo = es_carnet
     ? becario.nombre_archivo_carnet || `CI_${becario.ci}_${becario.expedicion}.pdf`
     : becario.nombre_archivo_kardex || `Kardex_2026_${becario.universidad.replace(/\s+/g, "_")}.pdf`;
+
+  if (url_archivo) {
+    return (
+      <ModalVisorArchivoEstandar
+        abierto={abierto}
+        alCerrar={alCerrar}
+        url={url_archivo}
+        titulo={
+          es_carnet
+            ? `Cédula de Identidad — ${becario.nombre}`
+            : `Kárdex Académico — ${becario.nombre}`
+        }
+        nombre_archivo={nombre_archivo}
+        subtitulo={`CI: ${becario.ci} ${becario.expedicion} · ${becario.universidad}`}
+      />
+    );
+  }
 
   const manejarImprimir = () => {
     window.print();

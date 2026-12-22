@@ -26,7 +26,7 @@ import {
   Loader2,
   Award,
   Upload,
-  ExternalLink,
+  Eye,
   Stamp,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -41,7 +41,10 @@ import {
 } from "@/servicios/evaluaciones.servicio";
 import { BotonesAccionEvaluacion } from "./botones-accion-evaluacion";
 
-import { resolverUrlArchivo } from "@/lib/archivos";
+import {
+  ModalVisorArchivoEstandar,
+  useVisorArchivoEstandar,
+} from "@/components/comunes/visor-archivo-estandar";
 
 export interface PropiedadesFormularioF03 {
   becario_id?: number;
@@ -169,6 +172,7 @@ export function FormularioF03({
       : iglesias_cargadas;
 
   // Sección I: Datos Pastor e Iglesia con soporte de Catálogo Institucional
+  const visor_archivo = useVisorArchivoEstandar();
   const [origen_datos_iglesia, set_origen_datos_iglesia] = useState<"catalogo" | "manual">("catalogo");
   const [iglesia_seleccionada_id, set_iglesia_seleccionada_id] = useState<string>(
     lista_iglesias[0]?.id !== undefined ? String(lista_iglesias[0].id) : ""
@@ -1275,15 +1279,24 @@ export function FormularioF03({
                     </p>
                   </div>
                 </div>
-                <a
-                  href={resolverUrlArchivo(documento_firmado.url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 shrink-0"
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    visor_archivo.abrirVisor({
+                      url: documento_firmado.url,
+                      titulo: "Formulario Pastoral F-03 Firmado y Sellado",
+                      nombre_archivo:
+                        documento_firmado.nombre || "Formulario_F03_Firmado.pdf",
+                      subtitulo: becario_nombre || nombre_becario_inicial || undefined,
+                    })
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-bold rounded-xl bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 shrink-0 cursor-pointer"
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  Ver / Descargar
-                </a>
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Visualizar</span>
+                </Button>
               </div>
             )}
 
@@ -1409,6 +1422,7 @@ export function FormularioF03({
           })()}
         </div>
       </div>
+      <ModalVisorArchivoEstandar {...visor_archivo.modal_props} />
     </Card>
   );
 }

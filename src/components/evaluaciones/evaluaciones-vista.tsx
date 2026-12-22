@@ -86,7 +86,10 @@ import {
 } from "@/lib/filtro-mentor";
 import { InsigniaBecariosDesignados } from "@/components/ui/insignia-becarios-designados";
 import { clienteApi } from "@/lib/cliente-api";
-import { resolverUrlArchivo, esArchivoImagen, esArchivoPdf } from "@/lib/archivos";
+import {
+  ModalVisorArchivoEstandar,
+  useVisorArchivoEstandar,
+} from "@/components/comunes/visor-archivo-estandar";
 import { toast } from "sonner";
 import { CriteriosEvaluacionTabla } from "./criterios-evaluacion-tabla";
 import { SabanaConsolidadoSemestral } from "./sabana-consolidado-semestral";
@@ -385,15 +388,10 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
   const [archivo_historial_tamano, set_archivo_historial_tamano] = useState<string>("");
   const [subiendo_documentos, set_subiendo_documentos] = useState<boolean>(false);
 
-  // Modal Visor de Documento PDF / Imagen
-  const [visor_documento, set_visor_documento] = useState<{
-    abierto: boolean;
-    titulo: string;
-    nombre_archivo: string;
-    url?: string;
-    es_pdf?: boolean;
-  } | null>(null);
-  const [url_visor_imagen_fallida, set_url_visor_imagen_fallida] = useState<string | null>(null);
+  // Modal Visor Estándar de Archivos (PDF, Imágenes y Otros sin nuevas pestañas)
+  const visor_archivo = useVisorArchivoEstandar();
+  const [conteo_documentos_academicos_api, set_conteo_documentos_academicos_api] =
+    useState<number>(0);
 
   const manejarSubirRecord = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -698,10 +696,45 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
     }
   };
 
+  const cargarConteoDocumentosAcademicos = async () => {
+    try {
+      const res = await clienteApi.get<any>("/evaluaciones/academica/pendientes-administracion");
+      const lista = Array.isArray(res) ? res : res?.registros;
+      if (typeof res?.documentos_recibidos === "number") {
+        set_conteo_documentos_academicos_api(res.documentos_recibidos);
+        return;
+      }
+      if (Array.isArray(lista)) {
+        const becarios_con_docs = new Set<number>();
+        for (const ev of lista) {
+          const datos_form = ev?.datos_formulario || {};
+          const docs_form = datos_form.documentos || {};
+          const tiene_archivo = Boolean(
+            ev?.archivo_record_academico ||
+              ev?.archivo_historial_academico ||
+              ev?.record_academico ||
+              ev?.historial_academico ||
+              datos_form.archivo_record_academico ||
+              datos_form.archivo_historial_academico ||
+              docs_form.kardex?.url ||
+              docs_form.programacion_nueva?.url
+          );
+          if (tiene_archivo) {
+            becarios_con_docs.add(Number(ev?.becario_id ?? ev?.becario?.id ?? ev?.id ?? 0));
+          }
+        }
+        set_conteo_documentos_academicos_api(becarios_con_docs.size);
+      }
+    } catch {
+      // Mantiene el conteo actual si falla la consulta
+    }
+  };
+
   useEffect(() => {
     cargarNominaF03();
     cargarIglesias();
     cargarConsolidado();
+    cargarConteoDocumentosAcademicos();
   }, []);
 
   const abrirModalNuevaIglesia = () => {
@@ -1297,15 +1330,23 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                                 </Badge>
                               )}
                               {(item.documento_firmado?.url || item.archivo_pdf) && (
-                                <a
-                                  href={resolverUrlArchivo(item.documento_firmado?.url || item.archivo_pdf)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#007BBE]/10 text-[#035683] border border-[#007BBE]/30 hover:bg-[#007BBE]/20"
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    visor_archivo.abrirVisor({
+                                      url: item.documento_firmado?.url || item.archivo_pdf,
+                                      titulo: `Formulario F-03 Firmado — ${item.nombre}`,
+                                      nombre_archivo:
+                                        item.documento_firmado?.nombre ||
+                                        `Formulario_F03_${item.ci || item.becario_id}.pdf`,
+                                      subtitulo: item.iglesia_nombre || undefined,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#007BBE]/10 text-[#035683] border border-[#007BBE]/30 hover:bg-[#007BBE]/20 cursor-pointer"
                                 >
-                                  <FileText className="w-3 h-3 text-[#007BBE]" />
-                                  PDF Firmado
-                                </a>
+                                  <Eye className="w-3 h-3 text-[#007BBE]" />
+                                  Visualizar F-03
+                                </button>
                               )}
                             </div>
                           </TableCell>
@@ -1669,7 +1710,11 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                     </Badge>
                   </div>
                   <h4 className="text-2xl font-bold font-display text-emerald-700">
-                    {documentos_academicos_filtrados.length} / {total_becarios}
+                    {Math.max(
+                      conteo_documentos_academicos_api,
+                      documentos_academicos_filtrados.length
+                    )}{" "}
+                    / {total_becarios}
                   </h4>
                   <p className="text-xs text-muted-foreground">
                     Expedientes con Récord e Historial Académico convalidado en la plataforma oficial.
@@ -1803,16 +1848,15 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                 periodo_id={2}
                 periodo_nombre="Semestre II - 2026"
                 alAbrirVisor={(titulo, nombre_archivo, url) => {
-                  set_visor_documento({
-                    abierto: true,
+                  visor_archivo.abrirVisor({
                     titulo,
                     nombre_archivo,
-                    url: url || "",
-                    es_pdf: nombre_archivo.toLowerCase().endsWith(".pdf"),
+                    url,
                   });
                 }}
                 alGuardarExitoso={(datos) => {
                   toast.success("Récord y documentos registrados satisfactoriamente.");
+                  cargarConteoDocumentosAcademicos();
                 }}
               />
             </div>
@@ -1822,12 +1866,10 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
           {sub_pestana_academica === "supervisor" && (
             <BandejaPreEvaluacionSupervisor
               alAbrirVisor={(titulo, nombre_archivo, url) => {
-                set_visor_documento({
-                  abierto: true,
+                visor_archivo.abrirVisor({
                   titulo,
                   nombre_archivo,
-                  url: url || "",
-                  es_pdf: nombre_archivo.toLowerCase().endsWith(".pdf"),
+                  url,
                 });
               }}
               alAprobarPreEvaluacion={(datos) => {
@@ -1840,16 +1882,18 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
           {sub_pestana_academica === "administracion" && (
             <BandejaConvalidacionAdministracion
               alAbrirVisor={(titulo, nombre_archivo, url) => {
-                set_visor_documento({
-                  abierto: true,
+                visor_archivo.abrirVisor({
                   titulo,
                   nombre_archivo,
-                  url: url || "",
-                  es_pdf: nombre_archivo.toLowerCase().endsWith(".pdf"),
+                  url,
                 });
+              }}
+              alCargarConteoDocumentos={(conteo) => {
+                set_conteo_documentos_academicos_api(conteo);
               }}
               alConvalidarOficial={(evaluacion_id) => {
                 toast.success("Calificaciones asentadas en Matriz 360 y Sábana Semestral.");
+                cargarConteoDocumentosAcademicos();
               }}
             />
           )}
@@ -1973,104 +2017,6 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
               </DialogFooter>
             </DialogContent>
           </Dialog>
-
-          {/* Modal Visor de Documento PDF / Imagen */}
-          {visor_documento && (() => {
-            const url_visor = resolverUrlArchivo(visor_documento.url);
-            const visor_es_pdf =
-              Boolean(visor_documento.es_pdf) ||
-              esArchivoPdf(url_visor, visor_documento.nombre_archivo);
-            const visor_es_imagen = esArchivoImagen(
-              url_visor,
-              visor_documento.nombre_archivo
-            );
-            const error_visor_imagen =
-              Boolean(url_visor) && url_visor_imagen_fallida === url_visor;
-
-            return (
-              <Dialog
-                open={visor_documento.abierto}
-                onOpenChange={(abierto) => !abierto && set_visor_documento(null)}
-              >
-                <DialogContent className="sm:max-w-2xl p-0 overflow-hidden bg-white rounded-2xl shadow-2xl">
-                  <DialogHeader className="p-4 px-6 border-b border-[#E5E7EB] bg-slate-50 flex flex-row items-center justify-between">
-                    <div className="min-w-0">
-                      <DialogTitle className="text-base font-bold text-[#035683] flex items-center gap-2">
-                        <FileText className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span className="truncate">{visor_documento.titulo}</span>
-                      </DialogTitle>
-                      <p className="text-[11px] font-mono text-muted-foreground mt-0.5 break-all">
-                        {visor_documento.nombre_archivo}
-                      </p>
-                    </div>
-                    <Badge variant="outline" className="border-emerald-300 text-emerald-800 bg-emerald-50 text-[10px] font-bold shrink-0">
-                      Acreditación Validada
-                    </Badge>
-                  </DialogHeader>
-
-                  <div className="p-4 bg-slate-100 flex items-center justify-center min-h-[260px] max-h-[60vh] overflow-auto">
-                    {url_visor && visor_es_imagen && !error_visor_imagen ? (
-                      <img
-                        src={url_visor}
-                        alt={visor_documento.nombre_archivo}
-                        onError={() => set_url_visor_imagen_fallida(url_visor)}
-                        className="max-h-[50vh] max-w-full rounded-xl shadow-md border border-slate-300 object-contain bg-white"
-                      />
-                    ) : url_visor && visor_es_pdf ? (
-                      <div className="text-center p-6 bg-white rounded-xl border border-slate-200 shadow-xs max-w-md w-full space-y-3">
-                        <FileText className="w-12 h-12 mx-auto text-[#035683]" />
-                        <div>
-                          <p className="text-xs font-bold text-[#035683] break-all">
-                            {visor_documento.nombre_archivo}
-                          </p>
-                          <p className="text-[11px] text-muted-foreground mt-1">
-                            Documento PDF disponible para visualización o descarga directa.
-                          </p>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-center p-8 text-muted-foreground">
-                        <FileText className="w-12 h-12 mx-auto text-slate-400 mb-2" />
-                        <p className="text-xs font-semibold">
-                          {error_visor_imagen
-                            ? "No se pudo previsualizar la imagen desde el servidor."
-                            : "Documento digitalizado almacenado en el repositorio institucional."}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  <DialogFooter className="p-4 px-6 border-t border-[#E5E7EB] bg-white flex sm:justify-between items-center">
-                    <span className="text-[11px] text-muted-foreground">
-                      Verificación y trazabilidad institucional BUMAND
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {url_visor && (
-                        <a
-                          href={url_visor}
-                          download={visor_documento.nombre_archivo}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[#035683] text-[#035683] text-xs font-bold hover:bg-[#035683]/5 transition-colors"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Descargar</span>
-                        </a>
-                      )}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => set_visor_documento(null)}
-                        className="h-8 rounded-lg border-[#E5E7EB] text-xs"
-                      >
-                        Cerrar
-                      </Button>
-                    </div>
-                  </DialogFooter>
-                </DialogContent>
-              </Dialog>
-            );
-          })()}
         </div>
       )}
 
@@ -2693,6 +2639,9 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Visor Estándar Unificado de Archivos */}
+      <ModalVisorArchivoEstandar {...visor_archivo.modal_props} />
     </div>
   );
 }
