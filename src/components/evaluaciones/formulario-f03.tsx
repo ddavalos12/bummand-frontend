@@ -28,6 +28,8 @@ import {
   Upload,
   Eye,
   Stamp,
+  RotateCcw,
+  AlertTriangle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
@@ -121,6 +123,14 @@ export function FormularioF03({
 }: PropiedadesFormularioF03) {
   const [cargando_pdf, set_cargando_pdf] = useState(false);
   const [guardando, set_guardando] = useState(false);
+  const [observando_f03, set_observando_f03] = useState(false);
+  const [mostrando_panel_observacion, set_mostrando_panel_observacion] = useState(false);
+  const [motivo_observacion, set_motivo_observacion] = useState(
+    (datos_f03?.observacion_administracion as string) || ""
+  );
+  const [observacion_vigente, set_observacion_vigente] = useState(
+    (datos_f03?.observacion_administracion as string) || ""
+  );
   const [subiendo_firmado, set_subiendo_firmado] = useState(false);
   const [error_formulario, set_error_formulario] = useState<string | null>(null);
   const [iglesias_cargadas, set_iglesias_cargadas] = useState<
@@ -332,6 +342,10 @@ export function FormularioF03({
       if (datos_f03.puntaje_f03 !== undefined && datos_f03.puntaje_f03 !== null) {
         set_puntaje_f03(Number(datos_f03.puntaje_f03));
       }
+      if (datos_f03.observacion_administracion) {
+        set_observacion_vigente(String(datos_f03.observacion_administracion));
+        set_motivo_observacion(String(datos_f03.observacion_administracion));
+      }
       if (datos_f03.documento_firmado_url && !documento_firmado_inicial) {
         set_documento_firmado({
           url: String(datos_f03.documento_firmado_url),
@@ -391,6 +405,10 @@ export function FormularioF03({
           const resp = await clienteApi.get<any>(`/evaluaciones/f03/becario/${becario_id}`);
           if (!activo || !resp) return;
           if (resp.estado) set_estado_remoto(String(resp.estado));
+          if (resp.observaciones && (resp.estado === "observado" || resp.estado === "observada")) {
+            set_observacion_vigente(String(resp.observaciones));
+            set_motivo_observacion(String(resp.observaciones));
+          }
           if (resp.documento_firmado?.url) {
             set_documento_firmado(resp.documento_firmado);
           } else if (resp.archivo_pdf) {
@@ -593,6 +611,117 @@ export function FormularioF03({
     }
   };
 
+  const observarDevolverF03 = async () => {
+    const motivo_limpio = motivo_observacion.trim();
+    if (!motivo_limpio) {
+      set_error_formulario(
+        "Debe ingresar el motivo de observación (ej. falta firma del pastor o sello legible en el PDF) para devolver el F-03."
+      );
+      return;
+    }
+
+    set_error_formulario(null);
+    set_observando_f03(true);
+
+    const iglesia_resuelta = (iglesia_nombre?.trim() || "Iglesia Evangélica Local").slice(0, 150);
+    const pastor_nombre_limpio = (pastor_nombre || "").trim().slice(0, 150);
+    const pastor_correo_limpio = (pastor_correo || "").trim().slice(0, 150);
+    const pastor_celular_limpio = (pastor_celular || "").trim().slice(0, 30);
+    const iglesia_direccion_limpia = (iglesia_direccion || "").trim().slice(0, 255);
+
+    const campos_respuestas = {
+      lider_nombre,
+      lider_cargo,
+      frecuencia_asistencia,
+      demuestra_compromiso,
+      ocupa_cargo,
+      cargo_actual,
+      cumplimiento_cargos,
+      conviccion_llamado: pregunta_conviccion,
+      ejemplo_congregacion: pregunta_ejemplo,
+      compromiso_capacitaciones: pregunta_capacitaciones,
+      testimonio_cristiano: pregunta_testimonio,
+      relacion_miembros: pregunta_relacion,
+      desarrollo_nuevos_lideres: pregunta_nuevos_lideres,
+      fortalezas: pregunta_fortalezas,
+      debilidades: pregunta_debilidades,
+      opinion_general: pregunta_opinion,
+      declara_nombre,
+      declara_ci,
+      declara_aceptada,
+      convalidado: false,
+      observacion_administracion: motivo_limpio,
+    };
+
+    const cuerpo = {
+      becario_id: becario_id || 1,
+      becario_ci: becario_ci || undefined,
+      becario_nombre: becario_nombre || nombre_becario_inicial,
+      pastor_nombre: pastor_nombre_limpio || undefined,
+      pastor_correo: pastor_correo_limpio || undefined,
+      pastor_celular: pastor_celular_limpio || undefined,
+      iglesia_nombre: iglesia_resuelta,
+      iglesia_direccion: iglesia_direccion_limpia || undefined,
+      puntaje: Number(puntaje_f03),
+      observaciones: motivo_limpio,
+      estado: "observado",
+      convalidado: false,
+      campos_formulario: campos_respuestas,
+    };
+
+    try {
+      const id_becario_destino = becario_id || 1;
+      try {
+        await clienteApi.post(`/api/evaluaciones/f03/becario/${id_becario_destino}`, cuerpo);
+      } catch (error_principal) {
+        const codigo_estado = (error_principal as { codigo_estado?: number })?.codigo_estado ?? 0;
+        if (codigo_estado !== 404 && codigo_estado !== 0) {
+          throw error_principal;
+        }
+        try {
+          await clienteApi.post(`/api/evaluaciones/${id_becario_destino}/formulario-f03`, cuerpo);
+        } catch {
+          throw error_principal;
+        }
+      }
+
+      set_estado_remoto("observado");
+      set_observacion_vigente(motivo_limpio);
+      set_mostrando_panel_observacion(false);
+
+      toast.warning("Formulario F-03 observado y devuelto al becario", {
+        description: `Se habilitó la corrección y resubida del documento firmado para ${becario_nombre || nombre_becario_inicial}.`,
+      });
+
+      if (alGuardar) {
+        alGuardar({
+          becario_id: becario_id || 1,
+          puntaje: Number(puntaje_f03),
+          estado: "observado",
+          convalidado: false,
+          pastor_nombre: pastor_nombre_limpio,
+          iglesia_nombre: iglesia_resuelta,
+          pastor_celular: pastor_celular_limpio,
+          campos_formulario: campos_respuestas,
+          archivo_pdf: documento_firmado?.url || null,
+          documento_firmado,
+        });
+      }
+      if (alEnviarExito) alEnviarExito();
+    } catch (error) {
+      const detalle_error =
+        (error as { mensaje?: string; message?: string })?.mensaje ||
+        (error as { mensaje?: string; message?: string })?.message ||
+        "Error al registrar la observación del Formulario F-03 en el servidor.";
+      set_error_formulario(detalle_error);
+      toast.error("No se pudo observar el Formulario F-03.", {
+        description: detalle_error,
+      });
+    } finally {
+      set_observando_f03(false);
+    }
+  };
+
   const manejarSubidaDocumentoFirmado = async (
     evento: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -753,39 +882,74 @@ export function FormularioF03({
 
   return (
     <Card className="border-[#E5E7EB] shadow-sm bg-white rounded-2xl overflow-hidden max-h-[85vh] flex flex-col">
-      <CardHeader className="border-b border-[#E5E7EB] p-5 pb-4 shrink-0 bg-[#F8F9FA]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <CardTitle className="font-display font-bold text-base text-[#035683] flex items-center gap-2">
-              <Award className="w-5 h-5 text-[#FFB600]" />
-              Formulario F-03 · Evaluación Ministerial del Becario
-            </CardTitle>
-            <CardDescription className="text-xs text-muted-foreground mt-0.5">
-              Escuela de Líderes BUMAND — a certificar por el Pastor de la iglesia local.
-            </CardDescription>
+      <CardHeader className="border-b border-[#E5E7EB] p-4 sm:p-5 pb-4 shrink-0 bg-[#F8F9FA]">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+            <div className="min-w-0">
+              <CardTitle className="font-display font-bold text-base text-[#035683] flex items-center gap-2">
+                <Award className="w-5 h-5 text-[#FFB600] shrink-0" />
+                <span>Formulario F-03 · Evaluación Ministerial del Becario</span>
+              </CardTitle>
+              <CardDescription className="text-xs text-muted-foreground mt-0.5">
+                Escuela de Líderes BUMAND — a certificar por el Pastor de la iglesia local.
+              </CardDescription>
+            </div>
+            <span className="whitespace-nowrap shrink-0 self-start inline-flex items-center gap-1 text-xs font-mono font-bold text-[#035683] bg-[#00ABBD]/10 border border-[#00ABBD]/30 px-3 py-1 rounded-full">
+              Nota: {puntaje_f03.toFixed(1)} / 20 pts
+            </span>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex flex-wrap items-center gap-1.5">
             {modo_revision_admin ? (
-              <Badge variant="outline" className="bg-amber-50 text-amber-900 border-amber-300 font-bold text-[10px] flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3 text-amber-600" />
-                Modo Revisión Administrativa · Respuestas del Becario Protegidas
+              <Badge
+                variant="outline"
+                className="bg-amber-50 text-amber-900 border-amber-300 font-bold text-[10px] inline-flex items-center gap-1 rounded-full"
+              >
+                <ShieldCheck className="w-3 h-3 text-amber-600 shrink-0" />
+                <span>Modo Revisión Administrativa · Respuestas del Becario Protegidas</span>
               </Badge>
             ) : solo_lectura ? (
-              <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 font-bold text-[10px]">
+              <Badge
+                variant="outline"
+                className="bg-amber-50 text-amber-800 border-amber-300 font-bold text-[10px] rounded-full"
+              >
                 Modo Consulta · Solo Lectura
               </Badge>
             ) : null}
-            <Badge variant="outline" className="border-[#00ABBD] text-[#035683] font-bold text-[10px]">
+            <Badge
+              variant="outline"
+              className="border-[#00ABBD] text-[#035683] font-bold text-[10px] rounded-full whitespace-nowrap"
+            >
               Módulo 01 · 20% Oficial
             </Badge>
-            <span className="text-xs font-mono font-bold text-[#035683] bg-[#00ABBD]/10 px-2.5 py-1 rounded-lg">
-              Nota: {puntaje_f03.toFixed(1)} / 20 pts
-            </span>
+            {(estado_efectivo === "observado" || estado_efectivo === "observada") && (
+              <Badge
+                variant="outline"
+                className="bg-rose-50 text-rose-700 border-rose-300 font-bold text-[10px] rounded-full inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
+                <span>Observado / Devuelto</span>
+              </Badge>
+            )}
           </div>
         </div>
       </CardHeader>
 
-      <CardContent className="overflow-y-auto p-5 flex-1 space-y-6">
+      <CardContent className="overflow-y-auto p-4 sm:p-5 flex-1 space-y-6">
+        {(estado_efectivo === "observado" || estado_efectivo === "observada") && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold text-amber-900">
+                Formulario F-03 observado por Administración
+              </p>
+              <p className="text-amber-800 leading-relaxed">
+                {observacion_vigente ||
+                  "Verifique la firma del pastor, el sello de la iglesia y las respuestas antes de reenviar."}
+              </p>
+            </div>
+          </div>
+        )}
         {/* BANNER CALIFICACIÓN MINISTERIAL (SOLO ADMINISTRACIÓN / MENTOR) */}
         {!es_becario && (
           <div className="p-4 bg-gradient-to-r from-[#035683]/10 via-[#00ABBD]/10 to-amber-50 rounded-xl border border-[#00ABBD]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1335,25 +1499,80 @@ export function FormularioF03({
         </div>
       </CardContent>
 
-      <div className="p-4 border-t border-[#E5E7EB] bg-[#F8F9FA] shrink-0 flex flex-wrap items-center justify-between gap-2">
+      {puede_calificar && modo_revision_admin && mostrando_panel_observacion && (
+        <div className="px-4 py-3 border-t border-rose-200 bg-rose-50/70 shrink-0 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Label
+              htmlFor="motivo-observacion-f03"
+              className="text-xs font-bold text-rose-800 flex items-center gap-1.5"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              Motivo de Observación / Devolución del Formulario F-03 *
+            </Label>
+            <button
+              type="button"
+              onClick={() => set_mostrando_panel_observacion(false)}
+              className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+            >
+              Ocultar
+            </button>
+          </div>
+          <Textarea
+            id="motivo-observacion-f03"
+            rows={2}
+            value={motivo_observacion}
+            onChange={(e) => set_motivo_observacion(e.target.value)}
+            placeholder="Ej. Falta firma manuscrita del pastor o sello oficial legible de la iglesia en el PDF adjunto."
+            className="text-xs bg-white border-rose-200 rounded-xl"
+          />
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={observando_f03}
+              onClick={() => set_mostrando_panel_observacion(false)}
+              className="h-8 px-3 text-xs font-bold rounded-xl border-slate-300 bg-white text-slate-700"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={observando_f03 || guardando}
+              onClick={observarDevolverF03}
+              className="h-8 px-3.5 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white gap-1.5 cursor-pointer"
+            >
+              {observando_f03 ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" />
+              )}
+              <span>Confirmar Devolución al Becario</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <div className="p-3.5 sm:p-4 border-t border-[#E5E7EB] bg-[#F8F9FA] shrink-0 flex flex-wrap items-center justify-between gap-2">
         {(alCancelar || alCerrar) && (
           <Button
             type="button"
             variant="outline"
             onClick={alCancelar || alCerrar}
-            className="h-10 px-4 text-xs font-bold rounded-xl border-slate-300 hover:bg-slate-100 text-[#035683]"
+            className="h-9 sm:h-10 px-3.5 sm:px-4 text-xs font-bold rounded-xl border-slate-300 hover:bg-slate-100 text-[#035683] whitespace-nowrap"
           >
             {solo_lectura && !modo_revision_admin ? "Cerrar Vista F-03" : "Cerrar"}
           </Button>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 ml-auto">
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
           <Button
             type="button"
             variant="outline"
-            disabled={cargando_pdf || guardando}
+            disabled={cargando_pdf || guardando || observando_f03}
             onClick={exportarPdfF03}
-            className="border-slate-300 hover:bg-slate-100 text-[#035683] font-bold text-xs rounded-xl h-10 px-4 shadow-xs gap-1.5"
+            className="border-slate-300 hover:bg-slate-100 text-[#035683] font-bold text-xs rounded-xl h-9 sm:h-10 px-3.5 sm:px-4 shadow-xs gap-1.5 whitespace-nowrap cursor-pointer"
           >
             {cargando_pdf ? (
               <Loader2 className="w-4 h-4 animate-spin text-[#00ABBD]" />
@@ -1381,12 +1600,26 @@ export function FormularioF03({
             <Button
               type="button"
               variant="outline"
-              disabled={guardando || cargando_pdf}
+              disabled={guardando || cargando_pdf || observando_f03}
+              onClick={() => set_mostrando_panel_observacion((prev) => !prev)}
+              className="h-9 sm:h-10 px-3.5 sm:px-4 border-rose-300 text-rose-700 bg-rose-50/70 hover:bg-rose-100 font-bold rounded-xl text-xs gap-1.5 cursor-pointer whitespace-nowrap"
+              title="Observar y devolver el Formulario F-03 al becario si falta firma o sello en el PDF adjunto"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <span>Observar / Devolver F-03</span>
+            </Button>
+          )}
+
+          {puede_calificar && modo_revision_admin && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={guardando || cargando_pdf || observando_f03}
               onClick={() => guardarEvaluacionF03(false)}
-              className="h-10 px-4 border-[#035683] text-[#035683] hover:bg-[#035683]/5 font-bold rounded-xl text-xs gap-1.5 cursor-pointer"
+              className="h-9 sm:h-10 px-3.5 sm:px-4 border-[#035683] text-[#035683] hover:bg-[#035683]/5 font-bold rounded-xl text-xs gap-1.5 cursor-pointer whitespace-nowrap"
               title="Guardar cambios de puntaje como revisión pendiente de aprobación"
             >
-              <Save className="w-3.5 h-3.5 text-[#00ABBD]" />
+              <Save className="w-3.5 h-3.5 text-[#00ABBD] shrink-0" />
               <span>Guardar Revisión</span>
             </Button>
           )}
@@ -1403,7 +1636,11 @@ export function FormularioF03({
               puntaje_inicial !== undefined &&
               puntaje_inicial !== null &&
               Number(puntaje_f03) !== Number(puntaje_inicial);
-            const mostrar_completado = esta_convalidado_inicial && !puntaje_modificado;
+            const mostrar_completado =
+              esta_convalidado_inicial &&
+              !puntaje_modificado &&
+              estado_efectivo !== "observado" &&
+              estado_efectivo !== "observada";
 
             return (
               <BotonesAccionEvaluacion

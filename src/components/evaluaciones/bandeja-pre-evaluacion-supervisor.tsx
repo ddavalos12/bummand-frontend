@@ -3,21 +3,17 @@
 import React, { useState, useEffect, useMemo } from "react";
 import {
   FileText,
-  Eye,
+  BookOpen,
   CheckCircle2,
   AlertTriangle,
-  Send,
   UserCheck,
-  Building2,
   GraduationCap,
   Calendar,
   Plus,
   Trash2,
   Edit3,
-  FileCheck,
   ShieldCheck,
   Search,
-  Filter,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -62,6 +58,8 @@ export interface BecarioPendientePreEvaluacion {
   kardex_nombre: string;
   kardex_url: string;
   kardex_tamano?: string;
+  historial_academico_nombre?: string;
+  historial_academico_url?: string;
   programacion_nombre: string;
   programacion_url: string;
   programacion_tamano?: string;
@@ -71,6 +69,8 @@ export interface BecarioPendientePreEvaluacion {
   estado: "en_revision_supervisor" | "pre_evaluado" | "observado" | "completado";
   fecha_envio: string;
   observaciones_estudiante?: string;
+  supervisor_id?: number | null;
+  supervisor_nombre?: string;
 }
 
 export interface BandejaPreEvaluacionSupervisorProps {
@@ -123,6 +123,15 @@ export function BandejaPreEvaluacionSupervisor({
             docs_form.programacion_nueva?.url ||
             "";
 
+          const boleta_url =
+            datos_form.archivo_programacion || ev.archivo_programacion || "";
+          const supervisor_real =
+            ev.supervisor_nombre ||
+            ev.becario?.supervisor?.nombre ||
+            ev.becario?.supervisor?.usuario?.nombre ||
+            datos_form.supervisor_nombre ||
+            "Sin mentor asignado";
+
           return {
             evaluacion_id: Number(ev.id || ev.evaluacion_id || idx + 1),
             becario_id: Number(ev.becario_id || ev.becario?.id || 0),
@@ -144,17 +153,23 @@ export function BandejaPreEvaluacionSupervisor({
               docs_form.kardex?.nombre ||
               (kardex_url ? extraerNombreArchivoDeUrl(kardex_url, "Record_Academico.pdf") : ""),
             kardex_url,
-            programacion_nombre:
-              ev.programacion_nombre ||
+            historial_academico_nombre:
               datos_form.historial_academico_nombre ||
               docs_form.programacion_nueva?.nombre ||
               (historial_url ? extraerNombreArchivoDeUrl(historial_url, "Historial_Academico.pdf") : ""),
-            programacion_url: historial_url,
+            historial_academico_url: historial_url,
+            programacion_nombre:
+              ev.programacion_nombre ||
+              datos_form.programacion_nombre ||
+              (boleta_url ? extraerNombreArchivoDeUrl(boleta_url, "Boleta_Programacion.pdf") : ""),
+            programacion_url: boleta_url,
+            carnet_renovado_nombre: datos_form.carnet_renovado_nombre,
+            carnet_renovado_url: datos_form.archivo_carnet_renovado,
             estado: (ev.estado || "en_revision_supervisor") as BecarioPendientePreEvaluacion["estado"],
             fecha_envio: ev.creado_en ? String(ev.creado_en).split("T")[0] : "",
             observaciones_estudiante: ev.observaciones || undefined,
             supervisor_id: ev.becario?.supervisor_id ?? ev.becario?.supervisor?.id ?? null,
-            supervisor_nombre: ev.becario?.supervisor?.nombre ?? ev.becario?.supervisor?.usuario?.nombre ?? null,
+            supervisor_nombre: supervisor_real,
           };
         });
         set_registros(mapeados);
@@ -455,10 +470,20 @@ export function BandejaPreEvaluacionSupervisor({
                       {registro_activo.periodo}
                     </Badge>
                   </div>
-                  <p className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
-                    <GraduationCap className="w-3.5 h-3.5 text-[#00ABBD]" />
-                    {registro_activo.carrera} · {registro_activo.universidad} · CI: {registro_activo.ci}
+                  <p className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5 flex-wrap">
+                    <GraduationCap className="w-3.5 h-3.5 text-[#00ABBD] shrink-0" />
+                    <span>
+                      {registro_activo.carrera} · {registro_activo.universidad} · CI: {registro_activo.ci}
+                    </span>
                   </p>
+                  {registro_activo.supervisor_nombre && (
+                    <p className="text-[11px] text-slate-600 mt-1">
+                      Mentor / Tutor:{" "}
+                      <span className="font-semibold text-[#035683]">
+                        {registro_activo.supervisor_nombre}
+                      </span>
+                    </p>
+                  )}
                   {registro_activo.observaciones_estudiante && (
                     <p className="text-xs bg-slate-50 p-2 rounded-lg border border-slate-200 text-slate-600 mt-2 italic">
                       &quot;{registro_activo.observaciones_estudiante}&quot;
@@ -468,57 +493,80 @@ export function BandejaPreEvaluacionSupervisor({
 
                 {/* Acciones de Visualización de Documentos Digitales */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      alAbrirVisor(
-                        `Kárdex Oficial - ${registro_activo.nombre}`,
-                        registro_activo.kardex_nombre,
-                        registro_activo.kardex_url
-                      )
-                    }
-                    className="h-9 px-3 rounded-xl border-rose-300 text-rose-700 bg-rose-50/50 hover:bg-rose-100 font-bold text-xs gap-1.5"
-                  >
-                    <FileText className="w-4 h-4 text-rose-600" />
-                    Ver Kárdex Digital
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      alAbrirVisor(
-                        `Programación Nueva - ${registro_activo.nombre}`,
-                        registro_activo.programacion_nombre,
-                        registro_activo.programacion_url
-                      )
-                    }
-                    className="h-9 px-3 rounded-xl border-indigo-300 text-indigo-700 bg-indigo-50/50 hover:bg-indigo-100 font-bold text-xs gap-1.5"
-                  >
-                    <Calendar className="w-4 h-4 text-indigo-600" />
-                    Ver Programación
-                  </Button>
-
-                  {registro_activo.carnet_renovado_nombre && (
-                    <Button
+                  {registro_activo.kardex_url ? (
+                    <button
                       type="button"
-                      variant="outline"
-                      size="sm"
+                      onClick={() =>
+                        alAbrirVisor(
+                          `Récord Académico - ${registro_activo.nombre}`,
+                          registro_activo.kardex_nombre || "Record_Academico.pdf",
+                          registro_activo.kardex_url
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      <span>Récord Académico</span>
+                    </button>
+                  ) : (
+                    <Badge variant="outline" className="text-[10px] text-slate-400 border-dashed rounded-full">
+                      Récord pendiente
+                    </Badge>
+                  )}
+
+                  {registro_activo.historial_academico_url ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        alAbrirVisor(
+                          `Historial Académico - ${registro_activo.nombre}`,
+                          registro_activo.historial_academico_nombre || "Historial_Academico.pdf",
+                          registro_activo.historial_academico_url!
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Historial Académico</span>
+                    </button>
+                  ) : (
+                    <Badge variant="outline" className="text-[10px] text-slate-400 border-dashed rounded-full">
+                      Historial pendiente
+                    </Badge>
+                  )}
+
+                  {(registro_activo.programacion_url || registro_activo.programacion_nombre) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        alAbrirVisor(
+                          `Boleta de Programación - ${registro_activo.nombre}`,
+                          registro_activo.programacion_nombre || "Boleta_Programacion.pdf",
+                          registro_activo.programacion_url
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span>Boleta</span>
+                    </button>
+                  )}
+
+                  {(registro_activo.carnet_renovado_url || registro_activo.carnet_renovado_nombre) && (
+                    <button
+                      type="button"
                       onClick={() =>
                         alAbrirVisor(
                           `Carnet Renovado - ${registro_activo.nombre}`,
-                          registro_activo.carnet_renovado_nombre!,
-                          registro_activo.carnet_renovado_url!
+                          registro_activo.carnet_renovado_nombre || "Carnet_Identidad.pdf",
+                          registro_activo.carnet_renovado_url || ""
                         )
                       }
-                      className="h-9 px-3 rounded-xl border-amber-300 text-amber-800 bg-amber-50/50 hover:bg-amber-100 font-bold text-xs gap-1.5"
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <ShieldCheck className="w-4 h-4 text-[#FFB600]" />
-                      Carnet Renovado
-                    </Button>
+                      <ShieldCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>C.I.</span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -550,7 +598,8 @@ export function BandejaPreEvaluacionSupervisor({
             </CardHeader>
 
             <CardContent className="p-0">
-              <Table>
+              <div className="w-full overflow-x-auto">
+              <Table className="min-w-[760px]">
                 <TableHeader className="bg-slate-50/70">
                   <TableRow>
                     <TableHead className="w-12 text-center text-xs font-bold text-slate-600">#</TableHead>
@@ -623,6 +672,7 @@ export function BandejaPreEvaluacionSupervisor({
                   ))}
                 </TableBody>
               </Table>
+              </div>
 
               {/* Barra de Promedio Validado */}
               <div className="bg-slate-50 border-t border-slate-200 p-3 px-6 flex items-center justify-between text-xs">

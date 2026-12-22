@@ -613,8 +613,12 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
               : campos_ev.convalidado !== undefined
               ? Boolean(campos_ev.convalidado)
               : b.estado === "completado" || b.estado === "completada" || b.estado === "aprobada" || b.estado === "aprobado";
+          const es_observado =
+            b.estado === "observado" || b.estado === "observada";
           const estado_normalizado = es_convalidado
             ? "completada"
+            : es_observado
+            ? "observado"
             : b.evaluacion_id
             ? "en_revision"
             : "pendiente";
@@ -697,6 +701,19 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
   };
 
   const cargarConteoDocumentosAcademicos = async () => {
+    try {
+      const resumen = await clienteApi.get<any>("/evaluaciones/academica/resumen");
+      if (typeof resumen?.documentos_recibidos === "number") {
+        set_conteo_documentos_academicos_api(resumen.documentos_recibidos);
+        if (typeof resumen?.total_becarios === "number" && resumen.total_becarios > 0) {
+          set_total_becarios_programa((prev) => (prev > 0 ? prev : resumen.total_becarios));
+        }
+        return;
+      }
+    } catch {
+      // Fallback a pendientes-administracion si /resumen no está disponible
+    }
+
     try {
       const res = await clienteApi.get<any>("/evaluaciones/academica/pendientes-administracion");
       const lista = Array.isArray(res) ? res : res?.registros;
@@ -1255,7 +1272,8 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
             </CardHeader>
 
             <CardContent className="p-0">
-              <Table>
+              <div className="w-full overflow-x-auto">
+              <Table className="min-w-[820px]">
                 <TableHeader className="bg-slate-50">
                   <TableRow className="border-b border-slate-200 text-xs">
                     <TableHead className="font-bold text-[#035683] w-12 text-center">#</TableHead>
@@ -1282,7 +1300,14 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                         item.estado === "completado" ||
                         item.estado === "aprobada" ||
                         item.estado === "aprobado";
-                      const esEnRevision = !esta_convalidado && item.evaluacion_id !== null && item.evaluacion_id !== undefined;
+                      const esta_observado =
+                        !esta_convalidado &&
+                        (item.estado === "observado" || item.estado === "observada");
+                      const esEnRevision =
+                        !esta_convalidado &&
+                        !esta_observado &&
+                        item.evaluacion_id !== null &&
+                        item.evaluacion_id !== undefined;
                       return (
                         <TableRow key={item.becario_id} className="text-xs hover:bg-slate-50/80 border-b border-slate-100">
                           <TableCell className="text-center font-mono font-bold text-slate-500">{index + 1}</TableCell>
@@ -1310,21 +1335,28 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                               {esta_convalidado ? (
                                 <Badge
                                   variant="outline"
-                                  className="bg-emerald-50 border-emerald-300 text-emerald-800 text-[10px] font-bold"
+                                  className="bg-emerald-50 border-emerald-300 text-emerald-800 text-[10px] font-bold rounded-full"
                                 >
                                   Convalidado / Evaluado
+                                </Badge>
+                              ) : esta_observado ? (
+                                <Badge
+                                  variant="outline"
+                                  className="bg-rose-50 border-rose-300 text-rose-800 text-[10px] font-bold rounded-full"
+                                >
+                                  Observado (Devuelto)
                                 </Badge>
                               ) : esEnRevision ? (
                                 <Badge
                                   variant="outline"
-                                  className="bg-amber-50 border-amber-300 text-amber-800 text-[10px] font-bold"
+                                  className="bg-amber-50 border-amber-300 text-amber-800 text-[10px] font-bold rounded-full"
                                 >
                                   En Revisión (Por Convalidar)
                                 </Badge>
                               ) : (
                                 <Badge
                                   variant="outline"
-                                  className="bg-slate-100 border-slate-300 text-slate-600 text-[10px] font-bold"
+                                  className="bg-slate-100 border-slate-300 text-slate-600 text-[10px] font-bold rounded-full"
                                 >
                                   Pendiente de Envío
                                 </Badge>
@@ -1355,7 +1387,13 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                           </TableCell>
                           <TableCell className="text-right">
                             <BotonesAccionEvaluacion
-                              estado={esta_convalidado ? "completado" : "pendiente"}
+                              estado={
+                                esta_convalidado
+                                  ? "completado"
+                                  : esta_observado
+                                  ? "observado"
+                                  : "pendiente"
+                              }
                               alRevisar={() => {
                                 set_becario_f03_seleccionado(item);
                                 set_modal_evaluar_f03_abierto(true);
@@ -1370,6 +1408,12 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                                 set_becario_f03_seleccionado(item);
                                 set_modal_evaluar_f03_abierto(true);
                               }}
+                              texto_observado="Observado"
+                              titulo_observado="F-03 observado — clic para revisar o aprobar"
+                              alHacerClicObservado={() => {
+                                set_becario_f03_seleccionado(item);
+                                set_modal_evaluar_f03_abierto(true);
+                              }}
                               cargando={aprobando_f03_id === item.becario_id}
                             />
                           </TableCell>
@@ -1378,6 +1422,7 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                     })}
                 </TableBody>
               </Table>
+              </div>
             </CardContent>
           </Card>
 
@@ -1410,7 +1455,8 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
             </CardHeader>
 
             <CardContent className="p-0">
-              <Table>
+              <div className="w-full overflow-x-auto">
+              <Table className="min-w-[820px]">
                 <TableHeader className="bg-slate-50">
                   <TableRow className="border-b border-slate-200 text-xs">
                     <TableHead className="font-bold text-[#035683] w-12 text-center">#</TableHead>
@@ -1468,13 +1514,14 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                   ))}
                 </TableBody>
               </Table>
+              </div>
             </CardContent>
           </Card>
 
           {/* MODAL DIALOG EVALUAR FORMULARIO F-03 */}
           <Dialog open={modal_evaluar_f03_abierto} onOpenChange={set_modal_evaluar_f03_abierto}>
-            <DialogContent className="sm:max-w-4xl max-h-[92vh] overflow-y-auto p-4 bg-white rounded-2xl">
-              <DialogHeader className="pb-2 border-b border-slate-200">
+            <DialogContent className="sm:max-w-4xl max-h-[92vh] overflow-y-auto p-3 sm:p-4 bg-white rounded-2xl">
+              <DialogHeader showCloseButton={false} className="pb-2 border-b border-slate-200">
                 <DialogTitle className="text-base font-bold text-[#035683] flex items-center gap-2">
                   <Award className="w-5 h-5 text-[#FFB600]" />
                   Evaluación Ministerial F-03: {becario_f03_seleccionado?.nombre}
@@ -1522,13 +1569,19 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                             res.estado === "completada" ||
                             res.estado === "aprobada" ||
                             res.estado === "aprobado";
+                      const es_observado_nuevo =
+                        res.estado === "observado" || res.estado === "observada";
                       set_nomina_f03((prev) =>
                         prev.map((b) =>
                           b.becario_id === res.becario_id
                             ? {
                                 ...b,
                                 puntaje: res.puntaje,
-                                estado: es_convalidado_nuevo ? "completada" : "en_revision",
+                                estado: es_convalidado_nuevo
+                                  ? "completada"
+                                  : es_observado_nuevo
+                                  ? "observado"
+                                  : "en_revision",
                                 convalidado: es_convalidado_nuevo,
                                 pastor_nombre: res.pastor_nombre ?? b.pastor_nombre,
                                 iglesia_nombre: res.iglesia_nombre ?? b.iglesia_nombre,
@@ -2061,7 +2114,8 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
             </CardHeader>
 
             <CardContent className="p-0">
-              <Table>
+              <div className="w-full overflow-x-auto">
+              <Table className="min-w-[820px]">
                 <TableHeader className="bg-slate-50/70">
                   <TableRow>
                     <TableHead className="w-12 text-center text-xs font-bold text-slate-600">#</TableHead>
@@ -2194,6 +2248,7 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                   })}
                 </TableBody>
               </Table>
+              </div>
             </CardContent>
           </Card>
 

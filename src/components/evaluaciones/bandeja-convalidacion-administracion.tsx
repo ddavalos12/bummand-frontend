@@ -3,25 +3,23 @@
 import React, { useState, useEffect, useCallback } from "react";
 import {
   FileText,
-  Eye,
   CheckCircle2,
   AlertTriangle,
-  Building2,
   GraduationCap,
   Calendar,
-  FileCheck,
   ShieldCheck,
   Search,
-  Filter,
-  Layers,
-  Sparkles,
-  Download,
   UserCheck,
   BookOpen,
+  Edit3,
+  Loader2,
+  RotateCcw,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
   Table,
@@ -31,11 +29,19 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { clienteApi } from "@/lib/cliente-api";
 import { extraerNombreArchivoDeUrl } from "@/lib/archivos";
 import { useTiempoReal } from "@/hooks/use-tiempo-real";
-import { BotonesAccionEvaluacion } from "./botones-accion-evaluacion";
 
 export interface ItemConvalidacionAdmin {
   evaluacion_id: number;
@@ -45,9 +51,12 @@ export interface ItemConvalidacionAdmin {
   carrera: string;
   universidad: string;
   supervisor_nombre: string;
+  es_envio_directo: boolean;
   promedio_final: number;
   promedio_original: number;
+  materias_reprobadas: number;
   hubo_edicion_supervisor: boolean;
+  hubo_edicion_administracion: boolean;
   periodo_nombre?: string;
   record_academico_nombre?: string;
   record_academico_url?: string;
@@ -70,6 +79,62 @@ export interface BandejaConvalidacionAdministracionProps {
   alCargarConteoDocumentos?: (conteo: number) => void;
 }
 
+function calcularPuntajeAcademicoOficial(
+  promedio: number,
+  materias_reprobadas: number
+): { puntaje: number; detalle: string; nivel: "optimo" | "alerta" | "critico" } {
+  const prom = Number.isFinite(promedio) ? promedio : 0;
+  const rep = Math.max(0, Math.floor(Number.isFinite(materias_reprobadas) ? materias_reprobadas : 0));
+
+  if (rep >= 2) {
+    return {
+      puntaje: 0,
+      detalle: "2 o más materias reprobadas: penalización contractual (0 pts).",
+      nivel: "critico",
+    };
+  }
+  if (rep === 1) {
+    if (prom > 51) {
+      return {
+        puntaje: 10,
+        detalle: "1 materia reprobada con promedio > 51 pts: tope contractual de 10 pts.",
+        nivel: "alerta",
+      };
+    }
+    return {
+      puntaje: 0,
+      detalle: "1 materia reprobada con promedio ≤ 51 pts: 0 pts en el módulo.",
+      nivel: "critico",
+    };
+  }
+  if (prom <= 0) {
+    return {
+      puntaje: 0,
+      detalle: "Ingrese el promedio oficial verificado en el Récord Académico (0 – 100).",
+      nivel: "alerta",
+    };
+  }
+  if (prom >= 75) {
+    return {
+      puntaje: 20,
+      detalle: "Cumple meta contractual (≥ 75 pts) y 0 reprobadas: puntaje máximo.",
+      nivel: "optimo",
+    };
+  }
+  if (prom >= 70) {
+    return {
+      puntaje: 20,
+      detalle: "0 reprobadas y promedio ≥ 70 pts (20 pts). Alerta: bajo umbral contractual de 75 pts.",
+      nivel: "alerta",
+    };
+  }
+  return {
+    puntaje: 15,
+    detalle: "0 reprobadas y promedio < 70 pts: 15 pts con seguimiento tutorial.",
+    nivel: "alerta",
+  };
+}
+
 export function BandejaConvalidacionAdministracion({
   alAbrirVisor,
   alConvalidarOficial,
@@ -77,10 +142,19 @@ export function BandejaConvalidacionAdministracion({
 }: BandejaConvalidacionAdministracionProps) {
   const [registros, set_registros] = useState<ItemConvalidacionAdmin[]>([]);
   const [filtro_estado, set_filtro_estado] = useState<
-    "todos" | "pendientes" | "pre_evaluado" | "en_revision" | "completado"
+    "todos" | "pendientes" | "pre_evaluado" | "en_revision" | "completado" | "observado"
   >("pendientes");
   const [busqueda, set_busqueda] = useState<string>("");
   const [convalidando_id, set_convalidando_id] = useState<number | null>(null);
+
+  const [modal_revision_abierto, set_modal_revision_abierto] = useState<boolean>(false);
+  const [item_en_revision, set_item_en_revision] = useState<ItemConvalidacionAdmin | null>(null);
+  const [promedio_edicion, set_promedio_edicion] = useState<string>("");
+  const [reprobadas_edicion, set_reprobadas_edicion] = useState<number>(0);
+  const [observaciones_edicion, set_observaciones_edicion] = useState<string>("");
+  const [error_modal_revision, set_error_modal_revision] = useState<string | null>(null);
+  const [enfocar_observacion, set_enfocar_observacion] = useState<boolean>(false);
+  const [procesando_modal, set_procesando_modal] = useState<"convalidar" | "observar" | null>(null);
 
   const cargarPendientesAdministracion = useCallback(async () => {
     try {
@@ -93,15 +167,30 @@ export function BandejaConvalidacionAdministracion({
           const per = ev.periodo || {};
           const prom_final = Number(ev.promedio_academico ?? datos_form.promedio_academico ?? 0);
           const prom_orig = Number(datos_form.promedio_original ?? prom_final);
+          const materias_rep = Number(
+            ev.materias_reprobadas ?? datos_form.materias_reprobadas ?? 0
+          );
 
           const estado_mapeado: ItemConvalidacionAdmin["estado"] =
-            ev.estado === "completado" || ev.estado === "aprobada"
+            ev.estado === "completado" || ev.estado === "aprobada" || ev.estado === "aprobado"
               ? "completado"
               : ev.estado === "observada" || ev.estado === "observado"
               ? "observado"
               : ev.estado === "pre_evaluado"
               ? "pre_evaluado"
               : "en_revision_supervisor";
+
+          const paso_por_tutor =
+            estado_mapeado === "pre_evaluado" ||
+            Boolean(datos_form.hubo_edicion_supervisor) ||
+            Boolean(datos_form.pre_evaluacion_supervisor);
+
+          const supervisor_real =
+            ev.supervisor_nombre ||
+            bec.supervisor?.nombre ||
+            bec.supervisor?.usuario?.nombre ||
+            datos_form.supervisor_nombre ||
+            "Sin mentor asignado";
 
           const docs_form = (datos_form.documentos || {}) as Record<string, any>;
           const record_url =
@@ -151,15 +240,20 @@ export function BandejaConvalidacionAdministracion({
           return {
             evaluacion_id: Number(ev.id ?? idx + 1),
             becario_id: Number(ev.becario_id ?? bec.id ?? 0),
-            nombre: bec.nombre_completo || datos_form.nombre_becario || `Becario #${ev.becario_id || idx + 1}`,
+            nombre:
+              bec.nombre_completo ||
+              datos_form.nombre_becario ||
+              `Becario #${ev.becario_id || idx + 1}`,
             ci: bec.ci || datos_form.ci || "",
             carrera: bec.carrera || datos_form.carrera || "",
             universidad: bec.universidad || datos_form.universidad || "",
-            supervisor_nombre:
-              datos_form.supervisor_nombre || "Envío directo",
-            promedio_final: prom_final,
-            promedio_original: prom_orig,
+            supervisor_nombre: supervisor_real,
+            es_envio_directo: !paso_por_tutor,
+            promedio_final: Number.isFinite(prom_final) ? prom_final : 0,
+            promedio_original: Number.isFinite(prom_orig) ? prom_orig : 0,
+            materias_reprobadas: Number.isFinite(materias_rep) ? Math.max(0, materias_rep) : 0,
             hubo_edicion_supervisor: Boolean(datos_form.hubo_edicion_supervisor),
+            hubo_edicion_administracion: Boolean(datos_form.hubo_edicion_administracion),
             periodo_nombre: per.nombre || "",
             record_academico_nombre: record_nombre,
             record_academico_url: record_url,
@@ -167,8 +261,7 @@ export function BandejaConvalidacionAdministracion({
             historial_academico_url: historial_url,
             kardex_nombre: record_nombre,
             kardex_url: record_url,
-            programacion_nombre:
-              datos_form.programacion_nombre || "",
+            programacion_nombre: datos_form.programacion_nombre || "",
             programacion_url: datos_form.archivo_programacion || "",
             carnet_renovado_nombre: datos_form.carnet_renovado_nombre,
             carnet_renovado_url: datos_form.archivo_carnet_renovado,
@@ -177,9 +270,7 @@ export function BandejaConvalidacionAdministracion({
               ? String(ev.fecha_actualizacion).substring(0, 10)
               : "",
             observaciones_supervisor:
-              ev.observaciones ||
-              datos_form.observaciones_supervisor ||
-              "",
+              ev.observaciones || datos_form.observaciones_supervisor || "",
           };
         });
 
@@ -218,28 +309,47 @@ export function BandejaConvalidacionAdministracion({
     },
   });
 
-  const convalidarOficialmente = async (item: ItemConvalidacionAdmin) => {
+  const abrirModalRevision = (
+    item: ItemConvalidacionAdmin,
+    modo_observar = false
+  ) => {
+    set_item_en_revision(item);
+    set_promedio_edicion(item.promedio_final > 0 ? String(item.promedio_final) : "");
+    set_reprobadas_edicion(item.materias_reprobadas || 0);
+    set_observaciones_edicion(item.observaciones_supervisor || "");
+    set_error_modal_revision(null);
+    set_enfocar_observacion(modo_observar);
+    set_modal_revision_abierto(true);
+  };
+
+  const convalidarDirecto = async (item: ItemConvalidacionAdmin) => {
+    if (item.promedio_final <= 0) {
+      abrirModalRevision(item, false);
+      return;
+    }
+
     set_convalidando_id(item.evaluacion_id);
     try {
       await clienteApi.put(`/evaluaciones/academica/${item.evaluacion_id}/convalidar`, {
         evaluacion_id: item.evaluacion_id,
         accion: "convalidar",
-        observaciones_administracion: "Convalidación directa formalizada por Administración Central BUMAND.",
+        promedio_academico: item.promedio_final,
+        materias_reprobadas: item.materias_reprobadas,
+        observaciones_administracion:
+          "Convalidación directa formalizada por Administración Central BUMAND.",
       });
 
-      set_registros(
-        registros.map((r) =>
+      set_registros((prev) =>
+        prev.map((r) =>
           r.evaluacion_id === item.evaluacion_id ? { ...r, estado: "completado" } : r
         )
       );
 
       toast.success("¡Calificaciones convalidadas directamente por Administración!", {
-        description: `El récord de ${item.nombre} con promedio de ${item.promedio_final} pts quedó formalizado sin requerir filtro intermedio del supervisor.`,
+        description: `El récord de ${item.nombre} con promedio de ${item.promedio_final.toFixed(1)} pts quedó formalizado.`,
       });
 
-      if (alConvalidarOficial) {
-        alConvalidarOficial(item.evaluacion_id);
-      }
+      alConvalidarOficial?.(item.evaluacion_id);
     } catch {
       toast.error("No se pudo convalidar el expediente en el servidor.");
     } finally {
@@ -247,19 +357,123 @@ export function BandejaConvalidacionAdministracion({
     }
   };
 
+  const ejecutarAccionModal = async (accion: "convalidar" | "observar") => {
+    if (!item_en_revision) return;
+
+    const promedio_num =
+      promedio_edicion.trim() === "" ? 0 : Number.parseFloat(promedio_edicion);
+
+    if (accion === "convalidar") {
+      if (!Number.isFinite(promedio_num) || promedio_num <= 0 || promedio_num > 100) {
+        set_error_modal_revision(
+          "Debe ingresar un Promedio Oficial válido entre 0.1 y 100 pts antes de convalidar."
+        );
+        return;
+      }
+    }
+
+    if (accion === "observar" && !observaciones_edicion.trim()) {
+      set_error_modal_revision(
+        "Debe escribir el motivo de la observación para devolver el expediente al becario y desbloquear el reenvío."
+      );
+      return;
+    }
+
+    set_error_modal_revision(null);
+    set_procesando_modal(accion);
+
+    try {
+      const cuerpo: Record<string, unknown> = {
+        evaluacion_id: item_en_revision.evaluacion_id,
+        accion,
+        materias_reprobadas: reprobadas_edicion,
+        observaciones_administracion:
+          observaciones_edicion.trim() ||
+          (accion === "convalidar"
+            ? "Convalidación oficial revisada y formalizada por Administración Central BUMAND."
+            : undefined),
+      };
+
+      if (Number.isFinite(promedio_num) && promedio_num >= 0 && promedio_num <= 100) {
+        cuerpo.promedio_academico = promedio_num;
+      }
+
+      await clienteApi.put(
+        `/evaluaciones/academica/${item_en_revision.evaluacion_id}/convalidar`,
+        cuerpo
+      );
+
+      const nuevo_estado: ItemConvalidacionAdmin["estado"] =
+        accion === "convalidar" ? "completado" : "observado";
+
+      set_registros((prev) =>
+        prev.map((r) =>
+          r.evaluacion_id === item_en_revision.evaluacion_id
+            ? {
+                ...r,
+                estado: nuevo_estado,
+                promedio_final:
+                  Number.isFinite(promedio_num) && promedio_num >= 0
+                    ? promedio_num
+                    : r.promedio_final,
+                materias_reprobadas: reprobadas_edicion,
+                hubo_edicion_administracion:
+                  accion === "convalidar" && promedio_num !== r.promedio_final
+                    ? true
+                    : r.hubo_edicion_administracion,
+                observaciones_supervisor:
+                  observaciones_edicion.trim() || r.observaciones_supervisor,
+              }
+            : r
+        )
+      );
+
+      set_modal_revision_abierto(false);
+
+      if (accion === "convalidar") {
+        const calculo = calcularPuntajeAcademicoOficial(promedio_num, reprobadas_edicion);
+        toast.success("Expediente académico convalidado oficialmente", {
+          description: `${item_en_revision.nombre}: promedio ${promedio_num.toFixed(1)} pts (${calculo.puntaje.toFixed(1)} / 20 pts en Módulo 2).`,
+        });
+        alConvalidarOficial?.(item_en_revision.evaluacion_id);
+      } else {
+        toast.warning("Expediente observado y devuelto al becario", {
+          description: `Se desbloqueó el reenvío de documentos y promedio para ${item_en_revision.nombre}.`,
+        });
+      }
+
+      cargarPendientesAdministracion();
+    } catch {
+      set_error_modal_revision(
+        accion === "convalidar"
+          ? "No se pudo convalidar el expediente en el servidor."
+          : "No se pudo registrar la observación en el servidor."
+      );
+    } finally {
+      set_procesando_modal(null);
+    }
+  };
+
   const registros_filtrados = registros.filter((r) => {
-    if (filtro_estado === "pendientes" && r.estado !== "pre_evaluado" && r.estado !== "en_revision_supervisor") return false;
+    if (
+      filtro_estado === "pendientes" &&
+      r.estado !== "pre_evaluado" &&
+      r.estado !== "en_revision_supervisor"
+    ) {
+      return false;
+    }
     if (filtro_estado === "pre_evaluado" && r.estado !== "pre_evaluado") return false;
     if (filtro_estado === "en_revision" && r.estado !== "en_revision_supervisor") return false;
     if (filtro_estado === "completado" && r.estado !== "completado") return false;
+    if (filtro_estado === "observado" && r.estado !== "observado") return false;
     if (busqueda.trim() === "") return true;
 
-    const query = busqueda.toLowerCase();
+    const consulta = busqueda.toLowerCase();
     return (
-      r.nombre.toLowerCase().includes(query) ||
-      r.carrera.toLowerCase().includes(query) ||
-      r.ci.toLowerCase().includes(query) ||
-      r.supervisor_nombre.toLowerCase().includes(query)
+      r.nombre.toLowerCase().includes(consulta) ||
+      r.carrera.toLowerCase().includes(consulta) ||
+      r.ci.toLowerCase().includes(consulta) ||
+      r.supervisor_nombre.toLowerCase().includes(consulta)
     );
   });
 
@@ -269,9 +483,16 @@ export function BandejaConvalidacionAdministracion({
   const conteo_pre_evaluados = registros.filter((r) => r.estado === "pre_evaluado").length;
   const conteo_en_revision = registros.filter((r) => r.estado === "en_revision_supervisor").length;
   const conteo_completados = registros.filter((r) => r.estado === "completado").length;
+  const conteo_observados = registros.filter((r) => r.estado === "observado").length;
+
+  const promedio_preview = Number.parseFloat(promedio_edicion);
+  const vista_previa_puntaje = calcularPuntajeAcademicoOficial(
+    Number.isFinite(promedio_preview) ? promedio_preview : 0,
+    reprobadas_edicion
+  );
 
   return (
-    <Card className="border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+    <Card className="border-slate-200 rounded-2xl shadow-xs overflow-hidden bg-white">
       <CardHeader className="bg-slate-50/70 border-b border-slate-100 pb-3 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
         <div>
           <CardTitle className="text-sm font-bold text-[#035683] flex items-center gap-2">
@@ -290,19 +511,18 @@ export function BandejaConvalidacionAdministracion({
             value={busqueda}
             onChange={(e) => set_busqueda(e.target.value)}
             placeholder="Buscar becario, CI, tutor..."
-            className="h-9 pl-8 text-xs rounded-xl border-slate-200"
+            className="h-9 pl-8 text-xs rounded-xl border-slate-200 bg-white"
           />
         </div>
       </CardHeader>
 
-      {/* Pestañas de Filtro Rápido */}
-      <div className="bg-white border-b border-slate-100 px-4 py-2 flex flex-wrap items-center gap-2 text-xs">
+      <div className="bg-white border-b border-slate-100 px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs">
         <Button
           type="button"
           variant={filtro_estado === "pendientes" ? "default" : "outline"}
           size="sm"
           onClick={() => set_filtro_estado("pendientes")}
-          className={`h-8 rounded-xl font-bold text-xs gap-1.5 ${
+          className={`h-8 rounded-full font-bold text-xs gap-1.5 cursor-pointer ${
             filtro_estado === "pendientes"
               ? "bg-[#035683] text-white"
               : "border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -310,7 +530,7 @@ export function BandejaConvalidacionAdministracion({
         >
           <CheckCircle2 className="w-3.5 h-3.5 text-[#FFB600]" />
           Pendientes Convalidación
-          <Badge className="ml-1 bg-amber-500 text-white font-bold text-[10px] px-1.5 py-0 h-4">
+          <Badge className="ml-0.5 bg-[#FFB600] text-[#035683] font-bold text-[10px] px-1.5 py-0 h-4 rounded-full">
             {conteo_pendientes}
           </Badge>
         </Button>
@@ -320,14 +540,14 @@ export function BandejaConvalidacionAdministracion({
           variant={filtro_estado === "en_revision" ? "default" : "outline"}
           size="sm"
           onClick={() => set_filtro_estado("en_revision")}
-          className={`h-8 rounded-xl font-bold text-xs gap-1.5 ${
+          className={`h-8 rounded-full font-bold text-xs gap-1.5 cursor-pointer ${
             filtro_estado === "en_revision"
               ? "bg-[#035683] text-white"
               : "border-slate-200 text-slate-700 hover:bg-slate-50"
           }`}
         >
           Envíos Directos Estudiantes
-          <Badge className="ml-1 bg-sky-100 text-sky-800 font-bold text-[10px] px-1.5 py-0 h-4">
+          <Badge className="ml-0.5 bg-sky-100 text-sky-800 font-bold text-[10px] px-1.5 py-0 h-4 rounded-full">
             {conteo_en_revision}
           </Badge>
         </Button>
@@ -337,14 +557,14 @@ export function BandejaConvalidacionAdministracion({
           variant={filtro_estado === "pre_evaluado" ? "default" : "outline"}
           size="sm"
           onClick={() => set_filtro_estado("pre_evaluado")}
-          className={`h-8 rounded-xl font-bold text-xs gap-1.5 ${
+          className={`h-8 rounded-full font-bold text-xs gap-1.5 cursor-pointer ${
             filtro_estado === "pre_evaluado"
               ? "bg-[#035683] text-white"
               : "border-slate-200 text-slate-700 hover:bg-slate-50"
           }`}
         >
           Pre-evaluadas por Tutor
-          <Badge className="ml-1 bg-slate-200 text-slate-700 font-bold text-[10px] px-1.5 py-0 h-4">
+          <Badge className="ml-0.5 bg-slate-200 text-slate-700 font-bold text-[10px] px-1.5 py-0 h-4 rounded-full">
             {conteo_pre_evaluados}
           </Badge>
         </Button>
@@ -354,24 +574,43 @@ export function BandejaConvalidacionAdministracion({
           variant={filtro_estado === "completado" ? "default" : "outline"}
           size="sm"
           onClick={() => set_filtro_estado("completado")}
-          className={`h-8 rounded-xl font-bold text-xs gap-1.5 ${
+          className={`h-8 rounded-full font-bold text-xs gap-1.5 cursor-pointer ${
             filtro_estado === "completado"
               ? "bg-[#035683] text-white"
               : "border-slate-200 text-slate-700 hover:bg-slate-50"
           }`}
         >
           Convalidadas Oficialmente
-          <Badge className="ml-1 bg-emerald-100 text-emerald-800 font-bold text-[10px] px-1.5 py-0 h-4">
+          <Badge className="ml-0.5 bg-emerald-100 text-emerald-800 font-bold text-[10px] px-1.5 py-0 h-4 rounded-full">
             {conteo_completados}
           </Badge>
         </Button>
+
+        {conteo_observados > 0 && (
+          <Button
+            type="button"
+            variant={filtro_estado === "observado" ? "default" : "outline"}
+            size="sm"
+            onClick={() => set_filtro_estado("observado")}
+            className={`h-8 rounded-full font-bold text-xs gap-1.5 cursor-pointer ${
+              filtro_estado === "observado"
+                ? "bg-[#035683] text-white"
+                : "border-rose-200 text-rose-700 hover:bg-rose-50"
+            }`}
+          >
+            Observadas
+            <Badge className="ml-0.5 bg-rose-100 text-rose-800 font-bold text-[10px] px-1.5 py-0 h-4 rounded-full">
+              {conteo_observados}
+            </Badge>
+          </Button>
+        )}
 
         <Button
           type="button"
           variant={filtro_estado === "todos" ? "default" : "outline"}
           size="sm"
           onClick={() => set_filtro_estado("todos")}
-          className={`h-8 rounded-xl font-bold text-xs ${
+          className={`h-8 rounded-full font-bold text-xs cursor-pointer ${
             filtro_estado === "todos"
               ? "bg-[#035683] text-white"
               : "border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -382,225 +621,621 @@ export function BandejaConvalidacionAdministracion({
       </div>
 
       <CardContent className="p-0">
-        <Table>
-          <TableHeader className="bg-slate-50/70">
-            <TableRow>
-              <TableHead className="w-12 text-center text-xs font-bold text-slate-600">#</TableHead>
-              <TableHead className="text-xs font-bold text-slate-600">Becario y Universidad</TableHead>
-              <TableHead className="text-xs font-bold text-slate-600">Mentor / Tutor</TableHead>
-              <TableHead className="text-center text-xs font-bold text-slate-600">Promedio</TableHead>
-              <TableHead className="text-center text-xs font-bold text-slate-600">Récord e Historial Semestral</TableHead>
-              <TableHead className="text-center text-xs font-bold text-slate-600">Estado</TableHead>
-              <TableHead className="text-right text-xs font-bold text-[#035683] pr-5">Acciones</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {registros_filtrados.length === 0 ? (
+        <div className="w-full overflow-x-auto">
+          <Table className="min-w-[960px]">
+            <TableHeader className="bg-slate-50/70">
               <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground">
-                  No hay registros para el filtro seleccionado.
-                </TableCell>
+                <TableHead className="w-12 text-center text-xs font-bold text-slate-600">#</TableHead>
+                <TableHead className="text-xs font-bold text-slate-600">Becario y Universidad</TableHead>
+                <TableHead className="text-xs font-bold text-slate-600">Supervisor / Tutor</TableHead>
+                <TableHead className="text-center text-xs font-bold text-slate-600">Promedio</TableHead>
+                <TableHead className="text-center text-xs font-bold text-slate-600">
+                  Récord e Historial Semestral
+                </TableHead>
+                <TableHead className="text-center text-xs font-bold text-slate-600">Estado</TableHead>
+                <TableHead className="text-right text-xs font-bold text-[#035683] pr-5">
+                  Acción Oficial
+                </TableHead>
               </TableRow>
-            ) : (
-              registros_filtrados.map((item, idx) => {
-                const nombre_record = item.record_academico_nombre || item.kardex_nombre;
-                const url_record = item.record_academico_url || item.kardex_url;
-                const nombre_historial = item.historial_academico_nombre;
-                const url_historial = item.historial_academico_url;
+            </TableHeader>
+            <TableBody>
+              {registros_filtrados.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground">
+                    No hay registros para el filtro seleccionado.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                registros_filtrados.map((item, idx) => {
+                  const nombre_record = item.record_academico_nombre || item.kardex_nombre;
+                  const url_record = item.record_academico_url || item.kardex_url;
+                  const nombre_historial = item.historial_academico_nombre;
+                  const url_historial = item.historial_academico_url;
+                  const tiene_boleta = Boolean(item.programacion_url || item.programacion_nombre);
+                  const tiene_ci = Boolean(item.carnet_renovado_url || item.carnet_renovado_nombre);
+                  const promedio_faltante = item.promedio_final <= 0;
 
-                return (
-                  <TableRow key={item.evaluacion_id} className="hover:bg-slate-50/60">
-                    <TableCell className="text-center font-mono text-xs text-slate-500 font-semibold">
-                      {idx + 1}
-                    </TableCell>
-                    <TableCell>
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-bold text-[#035683]">{item.nombre}</p>
-                          {item.periodo_nombre && (
-                            <Badge variant="outline" className="text-[9px] font-mono text-slate-500 py-0">
-                              {item.periodo_nombre}
+                  return (
+                    <TableRow key={item.evaluacion_id} className="hover:bg-slate-50/60">
+                      <TableCell className="text-center font-mono text-xs text-slate-500 font-semibold">
+                        {idx + 1}
+                      </TableCell>
+
+                      <TableCell>
+                        <div className="min-w-[180px]">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-xs font-bold text-[#035683]">{item.nombre}</p>
+                            {item.periodo_nombre && (
+                              <Badge
+                                variant="outline"
+                                className="text-[9px] font-mono text-slate-500 py-0 rounded-full"
+                              >
+                                {item.periodo_nombre}
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            {item.carrera} · <span className="font-semibold">{item.universidad}</span>
+                          </p>
+                        </div>
+                      </TableCell>
+
+                      <TableCell>
+                        <div className="flex flex-col items-start gap-0.5 max-w-[210px]">
+                          <span className="text-xs font-semibold text-slate-800">
+                            {item.supervisor_nombre}
+                          </span>
+                          {item.es_envio_directo && (
+                            <Badge
+                              variant="outline"
+                              className="bg-sky-50 text-sky-700 border-sky-200 text-[9px] font-semibold px-2 py-0 h-4 rounded-full"
+                            >
+                              Envío directo
+                            </Badge>
+                          )}
+                          {item.observaciones_supervisor && (
+                            <p
+                              className="text-[10px] text-muted-foreground truncate max-w-[200px] italic"
+                              title={item.observaciones_supervisor}
+                            >
+                              &quot;{item.observaciones_supervisor}&quot;
+                            </p>
+                          )}
+                        </div>
+                      </TableCell>
+
+                      <TableCell className="text-center">
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span
+                            className={`text-xs font-mono font-black ${
+                              promedio_faltante
+                                ? "text-amber-600"
+                                : item.promedio_final >= 75
+                                ? "text-[#035683]"
+                                : "text-rose-700"
+                            }`}
+                          >
+                            {item.promedio_final.toFixed(1)} pts
+                          </span>
+                          {promedio_faltante ? (
+                            <Badge className="bg-amber-100 text-amber-800 border-amber-300 font-bold text-[9px] rounded-full">
+                              Pendiente nota
+                            </Badge>
+                          ) : item.hubo_edicion_administracion ? (
+                            <Badge className="bg-emerald-50 text-emerald-800 border-emerald-200 font-bold text-[9px] rounded-full">
+                              Verificado por Adm.
+                            </Badge>
+                          ) : item.hubo_edicion_supervisor ? (
+                            <Badge className="bg-amber-100 text-amber-800 border-amber-300 font-bold text-[9px] rounded-full">
+                              Ajustado por supervisor (orig: {item.promedio_original})
+                            </Badge>
+                          ) : (
+                            <span className="text-[9px] text-slate-400">Sin cambios</span>
+                          )}
+                          {item.materias_reprobadas > 0 && (
+                            <Badge className="bg-rose-50 text-rose-700 border-rose-200 font-bold text-[9px] rounded-full">
+                              {item.materias_reprobadas}{" "}
+                              {item.materias_reprobadas === 1 ? "reprobada" : "reprobadas"}
                             </Badge>
                           )}
                         </div>
-                        <p className="text-[11px] text-muted-foreground">
-                          {item.carrera} · <span className="font-semibold">{item.universidad}</span>
-                        </p>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <span className="text-xs font-medium text-slate-700">{item.supervisor_nombre}</span>
-                      {item.observaciones_supervisor && (
-                        <p className="text-[10px] text-muted-foreground truncate max-w-[200px] italic">
-                          &quot;{item.observaciones_supervisor}&quot;
-                        </p>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <div className="flex flex-col items-center">
-                        <span className="text-xs font-mono font-black text-[#035683]">
-                          {item.promedio_final.toFixed(1)} pts
-                        </span>
-                        {item.hubo_edicion_supervisor ? (
-                          <Badge className="bg-amber-100 text-amber-800 border-amber-300 font-bold text-[8px] mt-0.5">
-                            Ajustado por supervisor (orig: {item.promedio_original})
+                      </TableCell>
+
+                      <TableCell className="text-center">
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap max-w-[260px] mx-auto">
+                          {url_record ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                alAbrirVisor(
+                                  `Récord Académico - ${item.nombre}`,
+                                  nombre_record || "Record_Academico.pdf",
+                                  url_record
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                              title="Visualizar Récord Académico Semestral"
+                            >
+                              <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                              <span>Récord Académico</span>
+                            </button>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] text-slate-400 border-dashed rounded-full"
+                            >
+                              Récord pendiente
+                            </Badge>
+                          )}
+
+                          {url_historial ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                alAbrirVisor(
+                                  `Historial Académico - ${item.nombre}`,
+                                  nombre_historial || "Historial_Academico.pdf",
+                                  url_historial
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                              title="Visualizar Historial Académico Consolidado"
+                            >
+                              <BookOpen className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>Historial Académico</span>
+                            </button>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] text-slate-400 border-dashed rounded-full"
+                            >
+                              Historial pendiente
+                            </Badge>
+                          )}
+
+                          {tiene_boleta && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                alAbrirVisor(
+                                  `Boleta de Programación - ${item.nombre}`,
+                                  item.programacion_nombre || "Boleta_Programacion.pdf",
+                                  item.programacion_url
+                                )
+                              }
+                              className="inline-flex items-center gap-1 h-7 px-2.5 text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                              title="Visualizar Boleta de Programación"
+                            >
+                              <Calendar className="w-3 h-3 text-indigo-600 shrink-0" />
+                              <span>Boleta</span>
+                            </button>
+                          )}
+
+                          {tiene_ci && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                alAbrirVisor(
+                                  `Carnet Renovado - ${item.nombre}`,
+                                  item.carnet_renovado_nombre || "Carnet_Identidad.pdf",
+                                  item.carnet_renovado_url || ""
+                                )
+                              }
+                              className="inline-flex items-center gap-1 h-7 px-2.5 text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                              title="Visualizar Carnet de Identidad Renovado"
+                            >
+                              <ShieldCheck className="w-3 h-3 text-amber-600 shrink-0" />
+                              <span>C.I.</span>
+                            </button>
+                          )}
+                        </div>
+                      </TableCell>
+
+                      <TableCell className="text-center">
+                        {item.estado === "completado" ? (
+                          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 font-bold text-[10px] gap-1 rounded-full whitespace-nowrap">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Convalidado
+                          </Badge>
+                        ) : item.estado === "observado" ? (
+                          <Badge className="bg-rose-100 text-rose-800 border-rose-300 font-bold text-[10px] gap-1 rounded-full whitespace-nowrap">
+                            <AlertTriangle className="w-3 h-3 text-rose-600" /> Observado
+                          </Badge>
+                        ) : item.estado === "pre_evaluado" ? (
+                          <Badge className="bg-blue-100 text-blue-800 border-blue-300 font-bold text-[10px] gap-1 rounded-full whitespace-nowrap">
+                            <UserCheck className="w-3 h-3 text-blue-600" /> Pre-evaluado
                           </Badge>
                         ) : (
-                          <span className="text-[9px] text-slate-400">Sin cambios</span>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                        {/* Botón 1: Récord Académico */}
-                        {url_record ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              alAbrirVisor(
-                                `Récord Académico - ${item.nombre}`,
-                                nombre_record || "Record_Academico.pdf",
-                                url_record
-                              )
-                            }
-                            className="h-7 px-2.5 text-[10px] font-bold text-[#035683] bg-[#007BBE]/10 hover:bg-[#007BBE]/20 rounded-xl gap-1 border border-[#007BBE]/30 cursor-pointer"
-                            title="Visualizar Récord Académico Semestral"
-                          >
-                            <FileCheck className="w-3 h-3 text-[#007BBE]" /> Ver Récord
-                          </Button>
-                        ) : (
-                          <Badge variant="outline" className="text-[9px] text-slate-400 border-dashed rounded-full">
-                            Récord pendiente
+                          <Badge className="bg-sky-50 text-sky-800 border-sky-300 font-bold text-[10px] gap-1 rounded-full whitespace-nowrap">
+                            <GraduationCap className="w-3 h-3 text-sky-600" /> Envío Estudiante
                           </Badge>
                         )}
+                      </TableCell>
 
-                        {/* Botón 2: Historial Académico */}
-                        {url_historial ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              alAbrirVisor(
-                                `Historial Académico - ${item.nombre}`,
-                                nombre_historial || "Historial_Academico.pdf",
-                                url_historial
-                              )
-                            }
-                            className="h-7 px-2.5 text-[10px] font-bold text-[#035683] bg-[#00ABBD]/10 hover:bg-[#00ABBD]/20 rounded-xl gap-1 border border-[#00ABBD]/40 cursor-pointer"
-                            title="Visualizar Historial Académico Consolidado"
-                          >
-                            <BookOpen className="w-3 h-3 text-[#00ABBD]" /> Ver Historial
-                          </Button>
-                        ) : (
-                          <Badge variant="outline" className="text-[9px] text-slate-400 border-dashed rounded-full">
-                            Historial pendiente
-                          </Badge>
-                        )}
+                      <TableCell className="text-right pr-5">
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          {item.estado === "completado" ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => abrirModalRevision(item, false)}
+                                title="Expediente convalidado — clic para revisar o editar nota"
+                                className="h-8 px-3 border border-emerald-400 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-bold rounded-full inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span>Convalidado</span>
+                              </button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => abrirModalRevision(item, false)}
+                                className="h-8 px-3 border-[#00ABBD] text-[#035683] hover:bg-[#00ABBD]/10 bg-white rounded-full text-[11px] font-bold gap-1 cursor-pointer whitespace-nowrap"
+                                title="Editar promedio oficial o registrar observación"
+                              >
+                                <Edit3 className="w-3 h-3 text-[#00ABBD]" />
+                                <span>Editar Nota</span>
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={convalidando_id === item.evaluacion_id}
+                                onClick={() =>
+                                  promedio_faltante || item.estado === "observado"
+                                    ? abrirModalRevision(item, false)
+                                    : convalidarDirecto(item)
+                                }
+                                title={
+                                  promedio_faltante
+                                    ? "Abrir revisión para ingresar el promedio oficial antes de convalidar"
+                                    : "Convalidar directamente sin requerir filtro intermedio del supervisor"
+                                }
+                                className="h-8 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full font-bold text-xs inline-flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
+                              >
+                                {convalidando_id === item.evaluacion_id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-white shrink-0" />
+                                ) : (
+                                  <ShieldCheck className="w-3.5 h-3.5 text-white shrink-0" />
+                                )}
+                                <span>
+                                  {promedio_faltante || item.estado === "observado"
+                                    ? "Revisar y Convalidar"
+                                    : "Convalidar Directo"}
+                                </span>
+                              </Button>
 
-                        {/* Botón 3: Programación */}
-                        {item.programacion_nombre && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              alAbrirVisor(`Programación - ${item.nombre}`, item.programacion_nombre, item.programacion_url)
-                            }
-                            className="h-7 px-2 text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg gap-1 border border-indigo-200"
-                            title="Boleta de Programación"
-                          >
-                            <Calendar className="w-3 h-3 text-indigo-600" /> Boleta
-                          </Button>
-                        )}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => abrirModalRevision(item, false)}
+                                title="Editar promedio, materias reprobadas o inspeccionar expediente"
+                                className="h-8 px-3 border-[#00ABBD] text-[#035683] hover:bg-[#00ABBD]/10 bg-white rounded-full text-[11px] font-bold gap-1 cursor-pointer whitespace-nowrap"
+                              >
+                                <Edit3 className="w-3 h-3 text-[#00ABBD]" />
+                                <span>Editar Nota</span>
+                              </Button>
 
-                        {item.carnet_renovado_nombre && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              alAbrirVisor(`Carnet Renovado - ${item.nombre}`, item.carnet_renovado_nombre!, item.carnet_renovado_url!)
-                            }
-                            className="h-7 px-2 text-[10px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 rounded-lg gap-1 border border-amber-200"
-                          >
-                            <ShieldCheck className="w-3 h-3 text-[#FFB600]" /> C.I.
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      {item.estado === "completado" ? (
-                        <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 font-bold text-[10px] gap-1">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Convalidado
-                        </Badge>
-                      ) : item.estado === "pre_evaluado" ? (
-                        <Badge className="bg-blue-100 text-blue-800 border-blue-300 font-bold text-[10px] gap-1">
-                          <UserCheck className="w-3 h-3 text-blue-600" /> Pre-evaluado
-                        </Badge>
-                      ) : (
-                        <Badge className="bg-sky-50 text-sky-800 border-sky-300 font-bold text-[10px] gap-1">
-                          <GraduationCap className="w-3 h-3 text-sky-600" /> Envío Estudiante
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right pr-5">
-                      <BotonesAccionEvaluacion
-                        estado={
-                          item.estado === "completado"
-                            ? "completado"
-                            : item.estado === "observado"
-                            ? "observado"
-                            : "pendiente"
-                        }
-                        alRevisar={() =>
-                          alAbrirVisor(
-                            url_record
-                              ? `Récord Académico - ${item.nombre}`
-                              : `Historial Académico - ${item.nombre}`,
-                            url_record
-                              ? nombre_record || "Record_Academico.pdf"
-                              : nombre_historial || "Historial_Academico.pdf",
-                            url_record || url_historial || ""
-                          )
-                        }
-                        titulo_revisar="Visualizar documento académico oficial del becario"
-                        texto_pendiente="Aprobar"
-                        titulo_pendiente="Convalidar directamente sin requerir filtro intermedio del supervisor"
-                        alEjecutarPendiente={() => convalidarOficialmente(item)}
-                        texto_completado="Aprobado"
-                        titulo_completado="Evaluación convalidada oficialmente — clic para visualizar documento"
-                        alHacerClicCompletado={() =>
-                          alAbrirVisor(
-                            url_record
-                              ? `Récord Académico - ${item.nombre}`
-                              : `Historial Académico - ${item.nombre}`,
-                            url_record
-                              ? nombre_record || "Record_Academico.pdf"
-                              : nombre_historial || "Historial_Academico.pdf",
-                            url_record || url_historial || ""
-                          )
-                        }
-                        texto_observado="Observado"
-                        alHacerClicObservado={() =>
-                          alAbrirVisor(
-                            `Documento Académico Observado - ${item.nombre}`,
-                            nombre_record || nombre_historial || "Documento_Academico.pdf",
-                            url_record || url_historial || ""
-                          )
-                        }
-                        cargando={convalidando_id === item.evaluacion_id}
-                      />
-                    </TableCell>
-                  </TableRow>
-                );
-              })
-            )}
-          </TableBody>
-        </Table>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => abrirModalRevision(item, true)}
+                                title="Observar y devolver expediente al becario"
+                                className="h-8 px-3 border-rose-300 text-rose-700 hover:bg-rose-50 bg-white rounded-full text-[11px] font-bold gap-1 cursor-pointer whitespace-nowrap"
+                              >
+                                <AlertTriangle className="w-3 h-3 text-rose-600" />
+                                <span>Observar</span>
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        </div>
       </CardContent>
+
+      {/* Modal de Revisión, Edición de Nota y Convalidación Académica */}
+      <Dialog open={modal_revision_abierto} onOpenChange={set_modal_revision_abierto}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader showCloseButton={false}>
+            <DialogTitle className="text-base font-bold text-[#035683] flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#00ABBD]" />
+              Revisión y Convalidación Académica Oficial
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Coteje los documentos oficiales del becario, verifique o ajuste el Promedio Semestral y registre la resolución administrativa.
+            </DialogDescription>
+          </DialogHeader>
+
+          {item_en_revision && (
+            <DialogBody className="space-y-4">
+              {/* Ficha resumida del becario */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-bold text-[#035683]">{item_en_revision.nombre}</p>
+                  <p className="text-xs text-slate-600">
+                    {item_en_revision.carrera} ·{" "}
+                    <span className="font-semibold">{item_en_revision.universidad}</span>
+                    {item_en_revision.ci ? ` · CI: ${item_en_revision.ci}` : ""}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Mentor / Tutor:{" "}
+                    <span className="font-semibold text-slate-700">
+                      {item_en_revision.supervisor_nombre}
+                    </span>
+                  </p>
+                </div>
+                {item_en_revision.periodo_nombre && (
+                  <Badge
+                    variant="outline"
+                    className="border-[#00ABBD] text-[#035683] font-mono text-[11px] font-bold rounded-full shrink-0 self-start sm:self-center"
+                  >
+                    {item_en_revision.periodo_nombre}
+                  </Badge>
+                )}
+              </div>
+
+              {/* Accesos directos al Visualizador Estándar */}
+              <div className="space-y-2">
+                <Label className="text-xs font-bold text-[#035683]">
+                  Documentos Probatorios Adjuntos (Visualizador Estándar)
+                </Label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {item_en_revision.record_academico_url || item_en_revision.kardex_url ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        alAbrirVisor(
+                          `Récord Académico - ${item_en_revision.nombre}`,
+                          item_en_revision.record_academico_nombre ||
+                            item_en_revision.kardex_nombre ||
+                            "Record_Academico.pdf",
+                          item_en_revision.record_academico_url || item_en_revision.kardex_url
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-full transition-colors cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-rose-600" />
+                      <span>Récord Académico</span>
+                    </button>
+                  ) : (
+                    <Badge variant="outline" className="text-xs text-slate-400 border-dashed rounded-full">
+                      Sin Récord Académico adjunto
+                    </Badge>
+                  )}
+
+                  {item_en_revision.historial_academico_url ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        alAbrirVisor(
+                          `Historial Académico - ${item_en_revision.nombre}`,
+                          item_en_revision.historial_academico_nombre || "Historial_Academico.pdf",
+                          item_en_revision.historial_academico_url!
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 rounded-full transition-colors cursor-pointer"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Historial Académico</span>
+                    </button>
+                  ) : (
+                    <Badge variant="outline" className="text-xs text-slate-400 border-dashed rounded-full">
+                      Sin Historial Académico adjunto
+                    </Badge>
+                  )}
+
+                  {(item_en_revision.programacion_url || item_en_revision.programacion_nombre) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        alAbrirVisor(
+                          `Boleta de Programación - ${item_en_revision.nombre}`,
+                          item_en_revision.programacion_nombre || "Boleta_Programacion.pdf",
+                          item_en_revision.programacion_url
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-full transition-colors cursor-pointer"
+                    >
+                      <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Boleta</span>
+                    </button>
+                  )}
+
+                  {(item_en_revision.carnet_renovado_url || item_en_revision.carnet_renovado_nombre) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        alAbrirVisor(
+                          `Carnet Renovado - ${item_en_revision.nombre}`,
+                          item_en_revision.carnet_renovado_nombre || "Carnet_Identidad.pdf",
+                          item_en_revision.carnet_renovado_url || ""
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 rounded-full transition-colors cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+                      <span>C.I.</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Calificación Oficial y Materias Reprobadas */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="input-promedio-oficial" className="text-xs font-bold text-[#035683]">
+                    Promedio Oficial Semestral (0 – 100) *
+                  </Label>
+                  <Input
+                    id="input-promedio-oficial"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    value={promedio_edicion}
+                    onChange={(e) => set_promedio_edicion(e.target.value)}
+                    placeholder="Ej. 84.5"
+                    className="h-10 text-sm font-mono font-bold text-[#035683] border-[#00ABBD] rounded-xl"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Meta contractual mínima: <strong>≥ 75.0 pts</strong>.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-[#035683]">
+                    Materias Reprobadas en el Semestre
+                  </Label>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {[
+                      { valor: 0, etiqueta: "0 (Ninguna)" },
+                      { valor: 1, etiqueta: "1 materia" },
+                      { valor: 2, etiqueta: "2+ materias" },
+                    ].map((opcion) => {
+                      const activo =
+                        opcion.valor === 2
+                          ? reprobadas_edicion >= 2
+                          : reprobadas_edicion === opcion.valor;
+                      return (
+                        <button
+                          key={opcion.valor}
+                          type="button"
+                          onClick={() => set_reprobadas_edicion(opcion.valor)}
+                          className={`h-9 px-3 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                            activo
+                              ? opcion.valor === 0
+                                ? "bg-emerald-600 text-white border-emerald-600"
+                                : opcion.valor === 1
+                                ? "bg-amber-500 text-white border-amber-500"
+                                : "bg-rose-600 text-white border-rose-600"
+                              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                          }`}
+                        >
+                          {opcion.etiqueta}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    1 reprobada (&gt;51) = 10 pts · 2+ reprobadas = 0 pts.
+                  </p>
+                </div>
+              </div>
+
+              {/* Vista previa en vivo del puntaje sobre 20 pts */}
+              <div
+                className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                  vista_previa_puntaje.nivel === "optimo"
+                    ? "bg-emerald-50/70 border-emerald-200"
+                    : vista_previa_puntaje.nivel === "alerta"
+                    ? "bg-amber-50/70 border-amber-200"
+                    : "bg-rose-50/70 border-rose-200"
+                }`}
+              >
+                <div className="space-y-0.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#035683]">
+                    Vista Previa Puntaje Módulo 02 (Normativa Contractual)
+                  </span>
+                  <p className="text-xs text-slate-700">{vista_previa_puntaje.detalle}</p>
+                </div>
+                <span
+                  className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-sm font-mono font-black border ${
+                    vista_previa_puntaje.nivel === "optimo"
+                      ? "bg-emerald-600 text-white border-emerald-700"
+                      : vista_previa_puntaje.nivel === "alerta"
+                      ? "bg-amber-100 text-amber-900 border-amber-300"
+                      : "bg-rose-100 text-rose-800 border-rose-300"
+                  }`}
+                >
+                  {vista_previa_puntaje.puntaje.toFixed(1)} / 20 pts
+                </span>
+              </div>
+
+              {/* Observaciones / Motivo de Devolución */}
+              <div className="space-y-1.5">
+                <Label htmlFor="textarea-observaciones-admin" className="text-xs font-bold text-[#035683]">
+                  Observaciones Administrativas{" "}
+                  {enfocar_observacion ? (
+                    <span className="text-rose-600">(Obligatorio para devolver al becario)</span>
+                  ) : (
+                    <span className="text-slate-400 font-normal">
+                      (Obligatorio solo si observa / devuelve el expediente)
+                    </span>
+                  )}
+                </Label>
+                <Textarea
+                  id="textarea-observaciones-admin"
+                  autoFocus={enfocar_observacion}
+                  rows={3}
+                  value={observaciones_edicion}
+                  onChange={(e) => set_observaciones_edicion(e.target.value)}
+                  placeholder="Ej. Promedio cotejado con Récord sellado. O indique motivo de devolución (documento borroso, falta sello, promedio incorrecto)..."
+                  className="text-xs rounded-xl border-slate-200"
+                />
+              </div>
+
+              {error_modal_revision && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                  <span>{error_modal_revision}</span>
+                </div>
+              )}
+            </DialogBody>
+          )}
+
+          <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={procesando_modal !== null}
+              onClick={() => set_modal_revision_abierto(false)}
+              className="h-9 px-4 rounded-xl text-xs font-bold border-slate-300 text-slate-700"
+            >
+              Cancelar
+            </Button>
+
+            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={procesando_modal !== null}
+                onClick={() => ejecutarAccionModal("observar")}
+                className="h-9 px-4 rounded-xl text-xs font-bold border-rose-300 text-rose-700 bg-rose-50/70 hover:bg-rose-100 gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                {procesando_modal === "observar" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+                )}
+                <span>Observar / Devolver al Becario</span>
+              </Button>
+
+              <Button
+                type="button"
+                disabled={procesando_modal !== null}
+                onClick={() => ejecutarAccionModal("convalidar")}
+                className="h-9 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
+              >
+                {procesando_modal === "convalidar" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5 text-white" />
+                )}
+                <span>Convalidar Oficialmente</span>
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }
