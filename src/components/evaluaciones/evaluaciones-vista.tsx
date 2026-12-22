@@ -1298,12 +1298,7 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                               )}
                               {(item.documento_firmado?.url || item.archivo_pdf) && (
                                 <a
-                                  href={(() => {
-                                    const u = item.documento_firmado?.url || item.archivo_pdf || "";
-                                    if (u.startsWith("http://") || u.startsWith("https://")) return u;
-                                    const base = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:3002").replace(/\/+$/, "");
-                                    return `${base}${u.startsWith("/") ? u : `/${u}`}`;
-                                  })()}
+                                  href={resolverUrlArchivo(item.documento_firmado?.url || item.archivo_pdf)}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#007BBE]/10 text-[#035683] border border-[#007BBE]/30 hover:bg-[#007BBE]/20"

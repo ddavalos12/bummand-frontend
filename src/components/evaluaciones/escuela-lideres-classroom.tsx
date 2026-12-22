@@ -32,6 +32,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { resolverUrlArchivo } from "@/lib/archivos";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -1267,7 +1268,7 @@ export function EscuelaLideresClassroom({
                       {tarea.lecturas_pdf?.map((pdf, idx_pdf) => (
                         <a
                           key={`pdf-${idx_pdf}`}
-                          href={pdf.url}
+                          href={resolverUrlArchivo(pdf.url)}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[10px] font-semibold max-w-[180px] truncate"
@@ -1537,7 +1538,7 @@ export function EscuelaLideresClassroom({
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <a
-                            href={pdf.url}
+                            href={resolverUrlArchivo(pdf.url)}
                             target="_blank"
                             rel="noreferrer"
                             className="p-1 text-[#007BBE] hover:bg-sky-50 rounded-md"
@@ -1707,7 +1708,7 @@ export function EscuelaLideresClassroom({
                       {tarea_activa.lecturas_pdf?.map((pdf, idx) => (
                         <a
                           key={`modal-pdf-${idx}`}
-                          href={pdf.url}
+                          href={resolverUrlArchivo(pdf.url)}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold"
@@ -1754,7 +1755,7 @@ export function EscuelaLideresClassroom({
 
                     <div className="flex items-center gap-2 shrink-0">
                       <a
-                        href={archivo_entrega_url || "#"}
+                        href={archivo_entrega_url ? resolverUrlArchivo(archivo_entrega_url) : "#"}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center justify-center h-8 px-3 text-xs font-bold text-[#035683] hover:bg-[#035683]/10 rounded-lg border border-[#035683]/30 gap-1.5"

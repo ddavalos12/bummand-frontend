@@ -41,16 +41,7 @@ import {
 } from "@/servicios/evaluaciones.servicio";
 import { BotonesAccionEvaluacion } from "./botones-accion-evaluacion";
 
-function resolverUrlArchivoPublico(url?: string | null): string {
-  if (!url) return "";
-  if (url.startsWith("http://") || url.startsWith("https://")) {
-    return url;
-  }
-  const base = (
-    process.env.NEXT_PUBLIC_API_URL || "http://localhost:3002"
-  ).replace(/\/+$/, "");
-  return `${base}${url.startsWith("/") ? url : `/${url}`}`;
-}
+import { resolverUrlArchivo } from "@/lib/archivos";
 
 export interface PropiedadesFormularioF03 {
   becario_id?: number;
@@ -1285,7 +1276,7 @@ export function FormularioF03({
                   </div>
                 </div>
                 <a
-                  href={resolverUrlArchivoPublico(documento_firmado.url)}
+                  href={resolverUrlArchivo(documento_firmado.url)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 shrink-0"
