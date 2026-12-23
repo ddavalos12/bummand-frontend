@@ -144,6 +144,7 @@ export interface FilaJustificacionPdfCliente {
 }
 
 export interface FilaEscuelaLideresPdfCliente {
+  becario_id?: number;
   becario_nombre: string;
   ci: string;
   fecha: string;
@@ -693,16 +694,16 @@ function agregarPiePaginaYFirmas(
 }
 
 // ============================================================================
-// 1. REPORTE EVALUACIÓN SEMESTRAL II (LANDSCAPE)
+// 1. REPORTE EVALUACIÓN SEMESTRAL II (VERTICAL A4)
 // ============================================================================
 export function generarPdfEvaluacionSemestral(registros_vivos: any[] = []): Blob {
-  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 
   agregarMembreteInstitucional(
     doc,
     "CONSOLIDADO GENERAL DE EVALUACIÓN SEMESTRAL — GESTIÓN II - 2026",
-    "Sábana Oficial de Calificaciones 360° (5 Módulos de Formación: Iglesia, Académica, Mentor, Líderes, Socioeconómica)",
-    true
+    "Sábana Oficial de Calificaciones 360° (5 Módulos: Iglesia, Académica, Mentor, Líderes, Socioeconómica)",
+    false
   );
 
   const cuerpo_tabla: string[][] = registros_vivos.map((r, i) => [
@@ -730,11 +731,11 @@ export function generarPdfEvaluacionSemestral(registros_vivos: any[] = []): Blob
         "C.I.",
         "Univ.",
         "Carrera",
-        "M1\nIglesia\n(20p)",
+        "M1\nIgl.\n(20p)",
         "M2\nAcad.\n(20p)",
-        "M3\nMentor\n(20p)",
-        "M4\nLíderes\n(20p)",
-        "M5\nSocioec.\n(20p)",
+        "M3\nMent.\n(20p)",
+        "M4\nLíd.\n(20p)",
+        "M5\nSoc.\n(20p)",
         "TOTAL\n(/100p)",
         "Estado",
         "Observaciones",
@@ -749,34 +750,34 @@ export function generarPdfEvaluacionSemestral(registros_vivos: any[] = []): Blob
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 7,
+      fontSize: 6,
       halign: "center",
       valign: "middle",
     },
     bodyStyles: {
-      fontSize: 6.8,
+      fontSize: 5.8,
       textColor: COLOR_TEXTO_OSCURO,
-      cellPadding: 1.5,
+      cellPadding: 1.2,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 8 },
-      1: { fontStyle: "bold", cellWidth: 42 },
-      2: { halign: "center", cellWidth: 16 },
-      3: { halign: "center", cellWidth: 14 },
-      4: { cellWidth: 34 },
-      5: { halign: "center", cellWidth: 14 },
-      6: { halign: "center", cellWidth: 14 },
-      7: { halign: "center", cellWidth: 14 },
-      8: { halign: "center", cellWidth: 14 },
-      9: { halign: "center", cellWidth: 14 },
-      10: { halign: "center", fontStyle: "bold", cellWidth: 15, textColor: COLOR_PRIMARIO },
-      11: { halign: "center", fontStyle: "bold", cellWidth: 20 },
-      12: { fontSize: 6, cellWidth: 38 },
+      0: { halign: "center", cellWidth: 6 },
+      1: { fontStyle: "bold", cellWidth: 31 },
+      2: { halign: "center", cellWidth: 13 },
+      3: { halign: "center", cellWidth: 11 },
+      4: { cellWidth: 21 },
+      5: { halign: "center", cellWidth: 11 },
+      6: { halign: "center", cellWidth: 11 },
+      7: { halign: "center", cellWidth: 11 },
+      8: { halign: "center", cellWidth: 11 },
+      9: { halign: "center", cellWidth: 11 },
+      10: { halign: "center", fontStyle: "bold", cellWidth: 12, textColor: COLOR_PRIMARIO },
+      11: { halign: "center", fontStyle: "bold", cellWidth: 17 },
+      12: { fontSize: 5.5, cellWidth: 24 },
     },
-    margin: { left: 14, right: 14, bottom: 32 },
+    margin: { left: 10, right: 10, bottom: 32 },
   });
 
-  agregarPiePaginaYFirmas(doc, true);
+  agregarPiePaginaYFirmas(doc, false);
   return doc.output("blob");
 }
 
@@ -1762,12 +1763,12 @@ export function generarPdfPasajesGeneral(
   filas_vivas: FilaPasajesGeneralPdfCliente[] = []
 ): Blob {
   void descontar_multas;
-  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   agregarMembreteInstitucional(
     doc,
     "FORMULARIO PARA CONTABILIDAD Y RSD — LIQUIDACIÓN DE PASAJES",
     `Liquidación mensual del 80% de pasajes sin descuento de multas · Intervalo: ${fecha_inicio} al ${fecha_fin}`,
-    true
+    false
   );
 
   const filas = filas_vivas.map((b, idx) => [
@@ -1811,29 +1812,29 @@ export function generarPdfPasajesGeneral(
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 7.5,
+      fontSize: 6.8,
       halign: "center",
     },
     bodyStyles: {
-      fontSize: 7.2,
+      fontSize: 6.6,
       textColor: COLOR_TEXTO_OSCURO,
-      cellPadding: 2,
+      cellPadding: 1.6,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 9 },
-      1: { fontStyle: "bold", cellWidth: 58 },
-      2: { halign: "center", cellWidth: 22 },
-      3: { cellWidth: 48 },
-      4: { halign: "center", cellWidth: 16 },
-      5: { halign: "right", cellWidth: 26 },
-      6: { halign: "right", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 28 },
-      7: { halign: "right", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 32 },
-      8: { halign: "center", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 30 },
+      0: { halign: "center", cellWidth: 7 },
+      1: { fontStyle: "bold", cellWidth: 38 },
+      2: { halign: "center", cellWidth: 16 },
+      3: { cellWidth: 32 },
+      4: { halign: "center", cellWidth: 12 },
+      5: { halign: "right", cellWidth: 20 },
+      6: { halign: "right", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 21 },
+      7: { halign: "right", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 23 },
+      8: { halign: "center", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 21 },
     },
-    margin: { left: 14, right: 14, bottom: 32 },
+    margin: { left: 10, right: 10, bottom: 32 },
   });
 
-  agregarPiePaginaYFirmas(doc, true);
+  agregarPiePaginaYFirmas(doc, false);
   return doc.output("blob");
 }
 
@@ -1845,12 +1846,12 @@ export function generarPdfJustificacionesGeneral(
   fecha_fin = obtenerRangoMesActualLaPaz().fin,
   filas_vivas: FilaJustificacionPdfCliente[] = []
 ): Blob {
-  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   agregarMembreteInstitucional(
     doc,
     "REPORTE GENERAL DE PERMISOS Y JUSTIFICACIONES",
     `Bandeja Oficial de Dictámenes Institucionales · Intervalo: ${fecha_inicio} al ${fecha_fin}`,
-    true
+    false
   );
 
   const cuerpo: string[][] = filas_vivas.map((j, idx) => [
@@ -1876,28 +1877,28 @@ export function generarPdfJustificacionesGeneral(
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 8,
+      fontSize: 6.8,
       halign: "center",
     },
     bodyStyles: {
-      fontSize: 7.5,
+      fontSize: 6.6,
       textColor: COLOR_TEXTO_OSCURO,
-      cellPadding: 2.2,
+      cellPadding: 1.6,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 10 },
-      1: { fontStyle: "bold", cellWidth: 52 },
-      2: { halign: "center", cellWidth: 22 },
-      3: { cellWidth: 66 },
-      4: { halign: "center", cellWidth: 28 },
-      5: { halign: "center", cellWidth: 24 },
-      6: { halign: "center", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 28 },
-      7: { cellWidth: 39 },
+      0: { halign: "center", cellWidth: 7 },
+      1: { fontStyle: "bold", cellWidth: 34 },
+      2: { halign: "center", cellWidth: 18 },
+      3: { cellWidth: 44 },
+      4: { halign: "center", cellWidth: 21 },
+      5: { halign: "center", cellWidth: 18 },
+      6: { halign: "center", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 21 },
+      7: { cellWidth: 27 },
     },
-    margin: { left: 14, right: 14, bottom: 32 },
+    margin: { left: 10, right: 10, bottom: 32 },
   });
 
-  agregarPiePaginaYFirmas(doc, true);
+  agregarPiePaginaYFirmas(doc, false);
   return doc.output("blob");
 }
 
@@ -1909,12 +1910,12 @@ export function generarPdfAsistenciaGeneral(
   fecha_fin = obtenerRangoMesActualLaPaz().fin,
   filas_vivas: FilaAsistenciaGeneralPdfCliente[] = []
 ): Blob {
-  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   agregarMembreteInstitucional(
     doc,
     "REPORTE CONSOLIDADO DE ASISTENCIAS Y CÓMPUTO DE HORAS",
     `Auditoría General de Marcaciones y Geocercas WGS84 · Intervalo: ${fecha_inicio} al ${fecha_fin}`,
-    true
+    false
   );
 
   const filas: string[][] = filas_vivas.map((f, idx) => [
@@ -1961,31 +1962,198 @@ export function generarPdfAsistenciaGeneral(
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 7.5,
+      fontSize: 6.5,
       halign: "center",
     },
     bodyStyles: {
-      fontSize: 7.2,
+      fontSize: 6.3,
       textColor: COLOR_TEXTO_OSCURO,
-      cellPadding: 2,
+      cellPadding: 1.5,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 9 },
-      1: { fontStyle: "bold", cellWidth: 50 },
-      2: { halign: "center", cellWidth: 22 },
-      3: { cellWidth: 40 },
-      4: { cellWidth: 42 },
-      5: { halign: "center", cellWidth: 20 },
-      6: { halign: "center", cellWidth: 20 },
-      7: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 22 },
-      8: { halign: "center", cellWidth: 18 },
-      9: { halign: "center", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 26 },
+      0: { halign: "center", cellWidth: 7 },
+      1: { fontStyle: "bold", cellWidth: 34 },
+      2: { halign: "center", cellWidth: 15 },
+      3: { cellWidth: 26 },
+      4: { cellWidth: 26 },
+      5: { halign: "center", cellWidth: 16 },
+      6: { halign: "center", cellWidth: 16 },
+      7: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 17 },
+      8: { halign: "center", cellWidth: 13 },
+      9: { halign: "center", fontStyle: "bold", textColor: [16, 185, 129], cellWidth: 20 },
     },
-    margin: { left: 14, right: 14, bottom: 32 },
+    margin: { left: 10, right: 10, bottom: 32 },
   });
 
-  agregarPiePaginaYFirmas(doc, true);
+  agregarPiePaginaYFirmas(doc, false);
   return doc.output("blob");
+}
+
+function normalizarClaveBecarioPdf(valor?: string | null): string {
+  return sanitizarTextoPdf(valor || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function dividirListaValoresUnicosPdf(valor?: string | null): string[] {
+  return sanitizarTextoPdf(valor || "")
+    .split(/\s*[,;/|]\s*/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+export function consolidarFilasEscuelaLideresPorBecario(
+  filas_vivas: FilaEscuelaLideresPdfCliente[] = []
+): FilaEscuelaLideresPdfCliente[] {
+  interface AcumuladorEscuelaLideres {
+    becario_id?: number;
+    becario_nombre: string;
+    ci: string;
+    fechas: Set<string>;
+    horas_programadas: Set<string>;
+    horas_gps: Set<string>;
+    retraso_min: number;
+    permisos: Set<string>;
+    multa_bs: number;
+    tiene_permiso_aprobado: boolean;
+    tiene_permiso_pendiente: boolean;
+    claves_registro_vistas: Set<string>;
+  }
+
+  const lista_acumuladores: AcumuladorEscuelaLideres[] = [];
+  const indice_por_id = new Map<number, AcumuladorEscuelaLideres>();
+  const indice_por_nombre = new Map<string, AcumuladorEscuelaLideres>();
+
+  for (const fila of filas_vivas || []) {
+    const id_num = Number(fila?.becario_id);
+    const id_valido = Number.isFinite(id_num) && id_num > 0 ? id_num : undefined;
+    const nombre_limpio = sanitizarTextoPdf(
+      fila?.becario_nombre || (id_valido ? `Becario #${id_valido}` : "Estudiante Becario")
+    );
+    const clave_nombre = normalizarClaveBecarioPdf(nombre_limpio);
+
+    let acumulador =
+      (id_valido !== undefined ? indice_por_id.get(id_valido) : undefined) ||
+      (clave_nombre ? indice_por_nombre.get(clave_nombre) : undefined);
+
+    if (!acumulador) {
+      acumulador = {
+        becario_id: id_valido,
+        becario_nombre: nombre_limpio,
+        ci: "S/N",
+        fechas: new Set<string>(),
+        horas_programadas: new Set<string>(),
+        horas_gps: new Set<string>(),
+        retraso_min: 0,
+        permisos: new Set<string>(),
+        multa_bs: 0,
+        tiene_permiso_aprobado: false,
+        tiene_permiso_pendiente: false,
+        claves_registro_vistas: new Set<string>(),
+      };
+      lista_acumuladores.push(acumulador);
+    }
+
+    if (id_valido !== undefined) {
+      if (acumulador.becario_id === undefined) acumulador.becario_id = id_valido;
+      indice_por_id.set(id_valido, acumulador);
+    }
+    if (clave_nombre) {
+      indice_por_nombre.set(clave_nombre, acumulador);
+    }
+    if (nombre_limpio.length > acumulador.becario_nombre.length) {
+      acumulador.becario_nombre = nombre_limpio;
+    }
+
+    const ci_limpio = sanitizarTextoPdf(fila?.ci || "");
+    if (
+      ci_limpio &&
+      ci_limpio.toUpperCase() !== "S/N" &&
+      ci_limpio !== "-" &&
+      (acumulador.ci === "S/N" || !acumulador.ci)
+    ) {
+      acumulador.ci = ci_limpio;
+    }
+
+    for (const f of dividirListaValoresUnicosPdf(fila?.fecha)) {
+      if (f !== "-" && f !== "—") acumulador.fechas.add(f);
+    }
+    for (const hp of dividirListaValoresUnicosPdf(fila?.hora_programada)) {
+      if (hp !== "-" && hp !== "—") acumulador.horas_programadas.add(hp);
+    }
+    for (const hg of dividirListaValoresUnicosPdf(fila?.hora_gps)) {
+      const hg_norm = hg.toLowerCase();
+      if (hg !== "-" && hg !== "—" && !hg_norm.includes("sin marcaci")) {
+        acumulador.horas_gps.add(hg);
+      }
+    }
+
+    const permiso_bruto = sanitizarTextoPdf(fila?.permiso || "");
+    const permisos_individuales = dividirListaValoresUnicosPdf(permiso_bruto);
+    for (const p of permisos_individuales) {
+      const p_limpio = formatearEstadoLimpioPdf(p, "SIN PERMISO");
+      const p_upper = p_limpio.toUpperCase();
+      if (p_upper !== "SIN PERMISO" && p_upper !== "-" && p_upper !== "—") {
+        acumulador.permisos.add(p_limpio);
+        if (p_upper.includes("APROBAD") || p_upper.includes("JUSTIFICAD")) {
+          acumulador.tiene_permiso_aprobado = true;
+        } else if (p_upper.includes("PENDIENTE") || p_upper.includes("REVISI")) {
+          acumulador.tiene_permiso_pendiente = true;
+        }
+      }
+    }
+
+    const fecha_clave = sanitizarTextoPdf(fila?.fecha || "-");
+    const gps_clave = sanitizarTextoPdf(fila?.hora_gps || "-");
+    const retraso_val = Math.max(0, Number(fila?.retraso_min || 0));
+    const multa_val = Math.max(0, Number(fila?.multa_bs || 0));
+    const clave_reg = `${fecha_clave}|${gps_clave}|${retraso_val}|${multa_val.toFixed(2)}`;
+    if (!acumulador.claves_registro_vistas.has(clave_reg)) {
+      acumulador.claves_registro_vistas.add(clave_reg);
+      acumulador.retraso_min += retraso_val;
+      acumulador.multa_bs = Number((acumulador.multa_bs + multa_val).toFixed(2));
+    }
+  }
+
+  return lista_acumuladores
+    .map((acc) => {
+      const fechas_ord = Array.from(acc.fechas).sort((a, b) => a.localeCompare(b));
+      const horas_prog = Array.from(acc.horas_programadas);
+      const horas_gps = Array.from(acc.horas_gps);
+      const permisos = Array.from(acc.permisos);
+
+      let estado_final = "Puntual Conforme";
+      if (acc.multa_bs > 0) {
+        estado_final = acc.tiene_permiso_aprobado
+          ? `Permiso / Multa (Bs ${acc.multa_bs.toFixed(2)})`
+          : `Multa (Bs ${acc.multa_bs.toFixed(2)})`;
+      } else if (acc.tiene_permiso_aprobado) {
+        estado_final = acc.retraso_min > 0 ? "Tardanza Justificada" : "Con Permiso Aprobado";
+      } else if (acc.retraso_min > 0) {
+        estado_final = `Tardanza (+${acc.retraso_min}m)`;
+      } else if (acc.tiene_permiso_pendiente) {
+        estado_final = "Permiso Pendiente";
+      } else if (fechas_ord.length === 0 && horas_gps.length === 0) {
+        estado_final = "SIN REGISTROS";
+      }
+
+      return {
+        becario_id: acc.becario_id,
+        becario_nombre: acc.becario_nombre,
+        ci: acc.ci || "S/N",
+        fecha: fechas_ord.length > 0 ? fechas_ord.join(", ") : "-",
+        hora_programada: horas_prog.length > 0 ? horas_prog.join(", ") : "14:30",
+        hora_gps: horas_gps.length > 0 ? horas_gps.join(", ") : "Sin marcación",
+        retraso_min: acc.retraso_min,
+        permiso: permisos.length > 0 ? permisos.join(", ") : "SIN PERMISO",
+        multa_bs: Number(acc.multa_bs.toFixed(2)),
+        estado_final,
+      };
+    })
+    .sort((a, b) => a.becario_nombre.localeCompare(b.becario_nombre, "es", { sensitivity: "base" }));
 }
 
 // ============================================================================
@@ -1996,15 +2164,16 @@ export function generarPdfEscuelaLideres(
   fecha_fin = obtenerRangoMesActualLaPaz().fin,
   filas_vivas: FilaEscuelaLideresPdfCliente[] = []
 ): Blob {
-  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   agregarMembreteInstitucional(
     doc,
     "REPORTE DE ASISTENCIA ESCUELA DE LÍDERES (MULTAS Y PERMISOS)",
-    `DETALLE CRONOLÓGICO DE ASISTENCIAS, PERMISOS Y MULTAS · Hora oficial: 14:30 · Intervalo: ${fecha_inicio} al ${fecha_fin}`,
-    true
+    `CONSOLIDADO POR BECARIO DE ASISTENCIAS, PERMISOS Y MULTAS · Hora oficial: 14:30 · Intervalo: ${fecha_inicio} al ${fecha_fin}`,
+    false
   );
 
-  const filas: string[][] = filas_vivas.map((f, idx) => [
+  const filas_consolidadas = consolidarFilasEscuelaLideresPorBecario(filas_vivas);
+  const filas: string[][] = filas_consolidadas.map((f, idx) => [
     String(idx + 1),
     sanitizarTextoPdf(f.becario_nombre),
     sanitizarTextoPdf(f.ci || "S/N"),
@@ -2012,7 +2181,7 @@ export function generarPdfEscuelaLideres(
     sanitizarTextoPdf(f.hora_programada || "14:30"),
     sanitizarTextoPdf(f.hora_gps || "-"),
     f.retraso_min > 0 ? `+${f.retraso_min} m` : "0 m",
-    formatearEstadoLimpioPdf(f.permiso, "SIN PERMISO"),
+    sanitizarTextoPdf(f.permiso || "SIN PERMISO"),
     `Bs ${Number(f.multa_bs || 0).toFixed(2)}`,
     sanitizarTextoPdf(f.estado_final || "PUNTUAL"),
   ]);
@@ -2029,30 +2198,30 @@ export function generarPdfEscuelaLideres(
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 7.5,
+      fontSize: 6.5,
       halign: "center",
     },
     bodyStyles: {
-      fontSize: 7.2,
+      fontSize: 6.3,
       textColor: COLOR_TEXTO_OSCURO,
-      cellPadding: 2,
+      cellPadding: 1.5,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 9 },
-      1: { fontStyle: "bold", cellWidth: 52 },
-      2: { halign: "center", cellWidth: 22 },
-      3: { halign: "center", cellWidth: 22 },
-      4: { halign: "center", cellWidth: 18 },
-      5: { halign: "center", cellWidth: 22 },
-      6: { halign: "center", cellWidth: 16 },
-      7: { halign: "center", cellWidth: 38 },
-      8: { halign: "right", fontStyle: "bold", cellWidth: 22 },
-      9: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 48 },
+      0: { halign: "center", cellWidth: 7 },
+      1: { fontStyle: "bold", cellWidth: 34 },
+      2: { halign: "center", cellWidth: 15 },
+      3: { halign: "center", cellWidth: 18 },
+      4: { halign: "center", cellWidth: 13 },
+      5: { halign: "center", cellWidth: 15 },
+      6: { halign: "center", cellWidth: 13 },
+      7: { halign: "center", cellWidth: 24 },
+      8: { halign: "right", fontStyle: "bold", cellWidth: 17 },
+      9: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 34 },
     },
-    margin: { left: 14, right: 14, bottom: 32 },
+    margin: { left: 10, right: 10, bottom: 32 },
   });
 
-  agregarPiePaginaYFirmas(doc, true);
+  agregarPiePaginaYFirmas(doc, false);
   return doc.output("blob");
 }
 
@@ -2409,58 +2578,152 @@ async function generarEscuelaLideresVivo(
     );
   });
 
-  const just_por_ref = new Map<number, any>();
-  const just_por_bf = new Map<string, any>();
-  for (const j of justificaciones) {
-    if (j.referencia_id) just_por_ref.set(Number(j.referencia_id), j);
-    const f = String(j.fecha_incidencia || "").slice(0, 10);
-    just_por_bf.set(`${j.becario_id}|${f}`, j);
+  const mapa_por_becario = new Map<
+    string,
+    {
+      becario_id?: number;
+      becario_nombre: string;
+      ci: string;
+      fechas: Set<string>;
+      horas_gps: Set<string>;
+      retraso_min: number;
+      permisos: Set<string>;
+      multa_bs: number;
+      tiene_permiso_aprobado: boolean;
+      tiene_permiso_pendiente: boolean;
+      ids_asist_vistos: Set<number>;
+      claves_asist_vistas: Set<string>;
+      ids_just_vistos: Set<number>;
+      ids_multa_vistos: Set<number>;
+    }
+  >();
+
+  const obtenerOCrearAcumulador = (becario_id_raw: unknown, bec_obj?: any) => {
+    const bid_num = Number(becario_id_raw || bec_obj?.id || 0);
+    const bid_valido = Number.isFinite(bid_num) && bid_num > 0 ? bid_num : undefined;
+    const bec = bec_obj || (bid_valido ? mapa_bec.get(bid_valido) : undefined);
+    const nombre = sanitizarTextoPdf(
+      bec?.usuario?.nombre || bec?.nombre || (bid_valido ? `Becario #${bid_valido}` : "Estudiante Becario")
+    );
+    const clave_nombre = normalizarClaveBecarioPdf(nombre);
+    const clave = clave_nombre || (bid_valido ? `id:${bid_valido}` : "sin_id");
+
+    let acc = mapa_por_becario.get(clave);
+    if (!acc && bid_valido) {
+      for (const existente of mapa_por_becario.values()) {
+        if (existente.becario_id === bid_valido) {
+          acc = existente;
+          break;
+        }
+      }
+    }
+    if (!acc) {
+      acc = {
+        becario_id: bid_valido,
+        becario_nombre: nombre,
+        ci: sanitizarTextoPdf(bec?.ci || "S/N") || "S/N",
+        fechas: new Set<string>(),
+        horas_gps: new Set<string>(),
+        retraso_min: 0,
+        permisos: new Set<string>(),
+        multa_bs: 0,
+        tiene_permiso_aprobado: false,
+        tiene_permiso_pendiente: false,
+        ids_asist_vistos: new Set<number>(),
+        claves_asist_vistas: new Set<string>(),
+        ids_just_vistos: new Set<number>(),
+        ids_multa_vistos: new Set<number>(),
+      };
+      mapa_por_becario.set(clave, acc);
+    } else {
+      if (acc.becario_id === undefined && bid_valido !== undefined) acc.becario_id = bid_valido;
+      if ((acc.ci === "S/N" || !acc.ci) && bec?.ci) acc.ci = sanitizarTextoPdf(bec.ci);
+    }
+    return acc;
+  };
+
+  for (const r of registros) {
+    const acc = obtenerOCrearAcumulador(r.becario_id, r.becario);
+    const id_asist = Number(r.id);
+    if (Number.isFinite(id_asist) && id_asist > 0) {
+      if (acc.ids_asist_vistos.has(id_asist)) continue;
+      acc.ids_asist_vistos.add(id_asist);
+    }
+    const f = String(r.fecha || "").slice(0, 10);
+    const hora_gps = sanitizarTextoPdf(r.hora_ingreso || "");
+    const clave_asist = `${f}|${hora_gps}`;
+    if (f && acc.claves_asist_vistas.has(clave_asist)) continue;
+    if (f) {
+      acc.claves_asist_vistas.add(clave_asist);
+      acc.fechas.add(f);
+    }
+    if (hora_gps && hora_gps !== "-" && hora_gps !== "—") {
+      acc.horas_gps.add(hora_gps);
+    }
+    acc.retraso_min += Math.max(0, Number(r.minutos_retraso || 0));
   }
 
-  const multas_por_asist = new Map<number, number>();
-  const multas_por_bf = new Map<string, number>();
-  for (const m of multas) {
-    const monto = Number(m.monto_bs || 0);
-    if (m.asistencia_id) {
-      multas_por_asist.set(
-        Number(m.asistencia_id),
-        (multas_por_asist.get(Number(m.asistencia_id)) || 0) + monto
-      );
-    } else {
-      const f = String(m.fecha_aplicacion || "").slice(0, 10);
-      const k = `${m.becario_id}|${f}`;
-      multas_por_bf.set(k, (multas_por_bf.get(k) || 0) + monto);
+  for (const j of justificaciones) {
+    const acc = obtenerOCrearAcumulador(j.becario_id, j.becario);
+    const id_just = Number(j.id);
+    if (Number.isFinite(id_just) && id_just > 0) {
+      if (acc.ids_just_vistos.has(id_just)) continue;
+      acc.ids_just_vistos.add(id_just);
+    }
+    const f = String(j.fecha_incidencia || "").slice(0, 10);
+    if (f) acc.fechas.add(f);
+    const est_limpio = formatearEstadoLimpioPdf(j.estado, "PENDIENTE");
+    acc.permisos.add(est_limpio);
+    const est_norm = String(j.estado || "").toLowerCase();
+    if (est_norm === "aprobada" || est_norm === "aprobado" || est_norm === "aprobado_administracion") {
+      acc.tiene_permiso_aprobado = true;
+    } else if (est_norm.includes("pendiente") || est_norm.includes("revision")) {
+      acc.tiene_permiso_pendiente = true;
     }
   }
 
-  const filas: FilaEscuelaLideresPdfCliente[] = registros.map((r) => {
-    const f = String(r.fecha || "").slice(0, 10);
-    const bec = r.becario || mapa_bec.get(Number(r.becario_id));
-    const perm = just_por_ref.get(Number(r.id)) || just_por_bf.get(`${r.becario_id}|${f}`);
-    const multa =
-      multas_por_asist.get(Number(r.id)) ?? multas_por_bf.get(`${r.becario_id}|${f}`) ?? 0;
-    const retraso = Number(r.minutos_retraso || 0);
-    const perm_est = String(perm?.estado || "").toLowerCase();
-    const perm_aprob = perm_est === "aprobada" || perm_est === "aprobado_administracion";
+  for (const m of multas) {
+    const acc = obtenerOCrearAcumulador(m.becario_id, m.becario);
+    const id_multa = Number(m.id);
+    if (Number.isFinite(id_multa) && id_multa > 0) {
+      if (acc.ids_multa_vistos.has(id_multa)) continue;
+      acc.ids_multa_vistos.add(id_multa);
+    }
+    const f = String(m.fecha_aplicacion || "").slice(0, 10);
+    if (f) acc.fechas.add(f);
+    acc.multa_bs = Number((acc.multa_bs + Math.max(0, Number(m.monto_bs || 0))).toFixed(2));
+  }
+
+  const filas: FilaEscuelaLideresPdfCliente[] = Array.from(mapa_por_becario.values()).map((acc) => {
+    const fechas_ord = Array.from(acc.fechas).sort((a, b) => a.localeCompare(b));
+    const horas_gps = Array.from(acc.horas_gps);
+    const permisos = Array.from(acc.permisos);
 
     let estado_final = "Puntual Conforme";
-    if (perm_aprob) {
-      estado_final = retraso > 0 ? "Tardanza Justificada" : "Con Permiso Aprobado";
-    } else if (multa > 0) {
-      estado_final = `Multa (Bs ${multa.toFixed(2)})`;
-    } else if (retraso > 0) {
-      estado_final = `Tardanza (+${retraso}m)`;
+    if (acc.multa_bs > 0) {
+      estado_final = acc.tiene_permiso_aprobado
+        ? `Permiso / Multa (Bs ${acc.multa_bs.toFixed(2)})`
+        : `Multa (Bs ${acc.multa_bs.toFixed(2)})`;
+    } else if (acc.tiene_permiso_aprobado) {
+      estado_final = acc.retraso_min > 0 ? "Tardanza Justificada" : "Con Permiso Aprobado";
+    } else if (acc.retraso_min > 0) {
+      estado_final = `Tardanza (+${acc.retraso_min}m)`;
+    } else if (acc.tiene_permiso_pendiente) {
+      estado_final = "Permiso Pendiente";
+    } else if (fechas_ord.length === 0 && horas_gps.length === 0) {
+      estado_final = "SIN REGISTROS";
     }
 
     return {
-      becario_nombre: bec?.usuario?.nombre || bec?.nombre || `Becario #${r.becario_id}`,
-      ci: bec?.ci || "S/N",
-      fecha: f,
+      becario_id: acc.becario_id,
+      becario_nombre: acc.becario_nombre,
+      ci: acc.ci || "S/N",
+      fecha: fechas_ord.length > 0 ? fechas_ord.join(", ") : "-",
       hora_programada: "14:30",
-      hora_gps: r.hora_ingreso || "-",
-      retraso_min: retraso,
-      permiso: perm ? formatearEstadoLimpioPdf(perm.estado, "PENDIENTE") : "SIN PERMISO",
-      multa_bs: Number(multa.toFixed(2)),
+      hora_gps: horas_gps.length > 0 ? horas_gps.join(", ") : "Sin marcación",
+      retraso_min: acc.retraso_min,
+      permiso: permisos.length > 0 ? permisos.join(", ") : "SIN PERMISO",
+      multa_bs: Number(acc.multa_bs.toFixed(2)),
       estado_final,
     };
   });
@@ -2468,6 +2731,7 @@ async function generarEscuelaLideresVivo(
   if (filas.length === 0 && becarios.length > 0) {
     for (const b of becarios) {
       filas.push({
+        becario_id: Number(b.id) || undefined,
         becario_nombre: b.usuario?.nombre || b.nombre || `Becario #${b.id}`,
         ci: b.ci || "S/N",
         fecha: "-",
