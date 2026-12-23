@@ -351,15 +351,18 @@ export function VisorReportesPdf() {
             Number(costo_total.toFixed(2)),
             Number(monto_devolucion.toFixed(2)),
             String(r.becario_receptor_devolucion_nombre || "-"),
-            String(r.estado_reposicion || "programado").toUpperCase(),
+            String(r.estado_reposicion || "programado")
+              .toUpperCase()
+              .replace(/_ADMINISTRACION$/i, "")
+              .replace(/_/g, " "),
           ];
         });
 
         await descargarExcelInstitucional({
           nombre_archivo: `Reporte_Refrigerios_${periodo}.xlsx`,
           nombre_hoja: "Refrigerios 100%",
-          titulo_reporte: "REPORTE OFICIAL DE CONTROL Y LIQUIDACIÓN DE REFRIGERIOS",
-          subtitulo: `Periodo: ${fecha_inicio_auditoria} al ${fecha_fin_auditoria} · Reembolso 100%`,
+          titulo_reporte: "FORMULARIO PARA CONTABILIDAD — REFRIGERIOS BUMAND",
+          subtitulo: `BUMAND · Consolidado de Refrigerios y Devoluciones al 100% · Periodo: ${fecha_inicio_auditoria} al ${fecha_fin_auditoria}`,
           columnas: [
             "N°",
             "Fecha",

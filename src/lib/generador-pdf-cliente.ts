@@ -38,6 +38,7 @@ export interface OpcionesFirmaPdfCliente {
   nombre_derecha?: string;
   cargo_derecha?: string;
   y_contenido_fin?: number;
+  compacto?: boolean;
 }
 
 export interface RegistroKardexAsistenciaEntrada {
@@ -169,6 +170,30 @@ function sanitizarTextoPdf(valor: unknown, por_defecto = ""): string {
     .replace(/&mdash;|&ndash;/gi, "-")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatearEstadoLimpioPdf(estado?: string | null, por_defecto = "PENDIENTE"): string {
+  const limpio = sanitizarTextoPdf(estado || por_defecto)
+    .trim()
+    .toUpperCase();
+  if (!limpio) return por_defecto;
+  if (limpio === "APROBADO_ADMINISTRACION" || limpio === "APROBADO ADMINISTRACION") {
+    return "APROBADO";
+  }
+  if (limpio === "APROBADA_ADMINISTRACION" || limpio === "APROBADA ADMINISTRACION") {
+    return "APROBADA";
+  }
+  if (limpio === "EN_REVISION" || limpio === "EN REVISION") {
+    return "EN REVISIÓN";
+  }
+  if (limpio === "REVISADO_SUPERVISOR" || limpio === "REVISADO SUPERVISOR") {
+    return "REVISADO";
+  }
+  return limpio
+    .replace(/_ADMINISTRACION$/i, "")
+    .replace(/\s+ADMINISTRACION$/i, "")
+    .replace(/_/g, " ")
     .trim();
 }
 
@@ -564,63 +589,90 @@ function agregarPiePaginaYFirmas(
     obtenerLastAutoTableY(doc, 0),
     opciones_firma?.y_contenido_fin ?? 0
   );
-  if (final_y > alto_pagina - 50) {
+  const umbral_salto = opciones_firma?.compacto ? alto_pagina - 42 : alto_pagina - 50;
+  if (final_y > umbral_salto) {
     doc.addPage();
   }
 
   // Bloque de firmas
-  const y_firma = alto_pagina - 24;
+  const y_firma = opciones_firma?.compacto ? alto_pagina - 20 : alto_pagina - 24;
   const ancho_linea = apaisado ? 75 : 64;
 
-  const nombre_izquierda = sanitizarTextoPdf(
-    opciones_firma?.nombre_izquierda || "Coordinación de Mentoría BUMAND"
-  );
-  const cargo_izquierda = sanitizarTextoPdf(
-    opciones_firma?.cargo_izquierda || "MENTORÍA Y SEGUIMIENTO INSTITUCIONAL"
-  );
-  const nombre_derecha = sanitizarTextoPdf(
-    opciones_firma?.nombre_derecha || "Directiva Diaconía FRIF-IFD"
-  );
-  const cargo_derecha = sanitizarTextoPdf(
-    opciones_firma?.cargo_derecha || "CONFORMIDAD INSTITUCIONAL"
-  );
+  const nombre_izquierda =
+    opciones_firma?.nombre_izquierda !== undefined
+      ? sanitizarTextoPdf(opciones_firma.nombre_izquierda)
+      : "Coordinación de Mentoría BUMAND";
+  const cargo_izquierda =
+    opciones_firma?.cargo_izquierda !== undefined
+      ? sanitizarTextoPdf(opciones_firma.cargo_izquierda)
+      : "MENTORÍA Y SEGUIMIENTO INSTITUCIONAL";
+  const nombre_derecha =
+    opciones_firma?.nombre_derecha !== undefined
+      ? sanitizarTextoPdf(opciones_firma.nombre_derecha)
+      : "Directiva Diaconía FRIF-IFD";
+  const cargo_derecha =
+    opciones_firma?.cargo_derecha !== undefined
+      ? sanitizarTextoPdf(opciones_firma.cargo_derecha)
+      : "CONFORMIDAD INSTITUCIONAL";
 
-  // Firma 1: Mentor / Coordinación
+  // Firma 1: Izquierda
   const x_firma1 = apaisado ? 40 : 23;
   doc.setDrawColor(...COLOR_PRIMARIO);
   doc.setLineWidth(0.5);
   doc.line(x_firma1, y_firma, x_firma1 + ancho_linea, y_firma);
 
   doc.setTextColor(...COLOR_TEXTO_OSCURO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.text(nombre_izquierda, x_firma1 + ancho_linea / 2, y_firma + 4, {
-    align: "center",
-    maxWidth: ancho_linea + 10,
-  });
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-  doc.text(cargo_izquierda, x_firma1 + ancho_linea / 2, y_firma + 7.5, {
-    align: "center",
-    maxWidth: ancho_linea + 10,
-  });
+  if (nombre_izquierda) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.text(nombre_izquierda, x_firma1 + ancho_linea / 2, y_firma + 4, {
+      align: "center",
+      maxWidth: ancho_linea + 10,
+    });
+    if (cargo_izquierda) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.5);
+      doc.text(cargo_izquierda, x_firma1 + ancho_linea / 2, y_firma + 7.5, {
+        align: "center",
+        maxWidth: ancho_linea + 10,
+      });
+    }
+  } else if (cargo_izquierda) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.text(cargo_izquierda, x_firma1 + ancho_linea / 2, y_firma + 4.5, {
+      align: "center",
+      maxWidth: ancho_linea + 10,
+    });
+  }
 
-  // Firma 2: Administración / Directiva
+  // Firma 2: Derecha
   const x_firma2 = apaisado ? ancho_pagina - 40 - ancho_linea : ancho_pagina - 23 - ancho_linea;
   doc.line(x_firma2, y_firma, x_firma2 + ancho_linea, y_firma);
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.text(nombre_derecha, x_firma2 + ancho_linea / 2, y_firma + 4, {
-    align: "center",
-    maxWidth: ancho_linea + 10,
-  });
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-  doc.text(cargo_derecha, x_firma2 + ancho_linea / 2, y_firma + 7.5, {
-    align: "center",
-    maxWidth: ancho_linea + 10,
-  });
+  if (nombre_derecha) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.text(nombre_derecha, x_firma2 + ancho_linea / 2, y_firma + 4, {
+      align: "center",
+      maxWidth: ancho_linea + 10,
+    });
+    if (cargo_derecha) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.5);
+      doc.text(cargo_derecha, x_firma2 + ancho_linea / 2, y_firma + 7.5, {
+        align: "center",
+        maxWidth: ancho_linea + 10,
+      });
+    }
+  } else if (cargo_derecha) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.text(cargo_derecha, x_firma2 + ancho_linea / 2, y_firma + 4.5, {
+      align: "center",
+      maxWidth: ancho_linea + 10,
+    });
+  }
 
   // Franja inferior con número de página y sello de autenticidad
   const paginas_finales = doc.getNumberOfPages();
@@ -809,8 +861,8 @@ export function generarPdfRefrigerios(
 
   agregarMembreteInstitucional(
     doc,
-    "REPORTE OFICIAL DE CONTROL Y LIQUIDACIÓN DE REFRIGERIOS",
-    `Nómina de Duplas Oficiales de los Viernes y Devolución Íntegra del 100%${rango_texto}`
+    "FORMULARIO PARA CONTABILIDAD — REFRIGERIOS BUMAND",
+    `BUMAND · Consolidado de Refrigerios y Devoluciones al 100%${rango_texto}`
   );
 
   // Tarjeta de Presupuesto Oficial
@@ -841,7 +893,7 @@ export function generarPdfRefrigerios(
     String(r.raciones ?? 0),
     `Bs ${Number(r.monto_total_bs || 0).toFixed(2)}`,
     sanitizarTextoPdf(r.receptor || "Pendiente"),
-    sanitizarTextoPdf((r.estado || "PROGRAMADO").toUpperCase()),
+    formatearEstadoLimpioPdf(r.estado, "PROGRAMADO"),
   ]);
 
   if (filas_vivas.length > 0) {
@@ -849,7 +901,7 @@ export function generarPdfRefrigerios(
     const sum_monto = filas_vivas.reduce((acc, r) => acc + Number(r.monto_total_bs || 0), 0);
     duplas.push([
       "",
-      "TOTALES",
+      "TOTALES PARA CONTABILIDAD:",
       `${filas_vivas.length} jornadas`,
       String(sum_raciones),
       `Bs ${sum_monto.toFixed(2)}`,
@@ -1285,24 +1337,28 @@ export function generarPdfExpedienteRecorridos(
     `Expediente Mensual de Recorridos y Pasajes (80%) · Periodo: ${mes}`
   );
 
-  // Ficha del Estudiante
+  // Ficha del Estudiante (compacta para caber en 1 sola hoja vertical A4)
   doc.setFillColor(...COLOR_GRIS_FONDO);
-  doc.roundedRect(14, 36, 182, 26, 2, 2, "F");
+  doc.roundedRect(10, 34, 190, 19, 2, 2, "F");
   doc.setDrawColor(...COLOR_PRIMARIO);
   doc.setLineWidth(0.3);
-  doc.roundedRect(14, 36, 182, 26, 2, 2, "D");
+  doc.roundedRect(10, 34, 190, 19, 2, 2, "D");
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
+  doc.setFontSize(8);
   doc.setTextColor(...COLOR_PRIMARIO);
-  doc.text(`ESTUDIANTE: ${becario.nombre.toUpperCase()}`, 18, 42);
+  doc.text(`ESTUDIANTE: ${becario.nombre.toUpperCase()}  ·  C.I.: ${becario.ci}`, 14, 39);
 
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
+  doc.setFontSize(7);
   doc.setTextColor(...COLOR_TEXTO_OSCURO);
-  doc.text(`C.I.: ${becario.ci} · Carrera: ${becario.carrera} (${becario.universidad})`, 18, 47);
-  doc.text(`Unidad Asignada: ${becario.sede} · Tarifa Aplicada: Transporte Autorizado (80%)`, 18, 52);
-  doc.text(`Mentor Asignado: ${becario.supervisor_nombre}`, 18, 57);
+  doc.text(`Carrera: ${becario.carrera} (${becario.universidad})`, 14, 43.8, { maxWidth: 182 });
+  doc.text(
+    `Unidad: ${becario.sede} · Mentor: ${becario.supervisor_nombre} · Subsidio: 80%`,
+    14,
+    48.6,
+    { maxWidth: 182 }
+  );
 
   // Tabla de Recorridos Diarios (rutas, calles y actividad en MAYÚSCULAS)
   const recorridos = datos_vivos?.recorridos || [];
@@ -1328,7 +1384,7 @@ export function generarPdfExpedienteRecorridos(
   });
 
   autoTable(doc, {
-    startY: 66,
+    startY: 56,
     head: [["#", "Fecha", "Actividad", "Tramo y Recorrido Declarado", "Transporte", "Tarifa (100%)", "Subsidio (80%)"]],
     body:
       jornadas.length > 0
@@ -1339,27 +1395,28 @@ export function generarPdfExpedienteRecorridos(
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 7.3,
+      fontSize: 6.8,
       halign: "center",
+      cellPadding: 1.2,
     },
     bodyStyles: {
-      fontSize: 6.7,
+      fontSize: 6.3,
       textColor: COLOR_TEXTO_OSCURO,
-      cellPadding: 1.5,
+      cellPadding: 1.0,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 8 },
-      1: { halign: "center", cellWidth: 19 },
+      0: { halign: "center", cellWidth: 7 },
+      1: { halign: "center", cellWidth: 18 },
       2: { halign: "center", fontStyle: "bold", cellWidth: 22 },
-      3: { cellWidth: 71 },
+      3: { cellWidth: 83 },
       4: { halign: "center", cellWidth: 20 },
-      5: { halign: "right", cellWidth: 21 },
-      6: { halign: "right", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 21 },
+      5: { halign: "right", cellWidth: 20 },
+      6: { halign: "right", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 20 },
     },
-    margin: { left: 14, right: 14, bottom: 52 },
+    margin: { left: 10, right: 10, bottom: 44 },
   });
 
-  // Resumen Financiero (80%)
+  // Resumen Financiero (80%) compacto
   const total_centavos = recorridos.reduce(
     (acc, r) => acc + Math.round(Number(r.costo_pasaje || 0) * 100),
     0
@@ -1369,59 +1426,60 @@ export function generarPdfExpedienteRecorridos(
   const total_subsidio = subsidio_centavos / 100;
   const liquido_pagable = total_subsidio;
 
-  let y_resumen = obtenerLastAutoTableY(doc, 200) + 4;
-  if (y_resumen > 215) {
+  let y_resumen = obtenerLastAutoTableY(doc, 180) + 3;
+  if (y_resumen > 228) {
     doc.addPage();
-    y_resumen = 20;
+    y_resumen = 18;
   }
 
   doc.setFillColor(...COLOR_PRIMARIO);
-  doc.roundedRect(14, y_resumen, 182, 16, 2, 2, "F");
+  doc.roundedRect(10, y_resumen, 190, 13, 2, 2, "F");
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
+  doc.setFontSize(8);
   doc.text(
     `TOTAL (100%): Bs ${total_gastado.toFixed(2)} (${recorridos.length} Tramos) · RECONOCIDO (80%): Bs ${total_subsidio.toFixed(2)}`,
-    18,
-    y_resumen + 6
+    14,
+    y_resumen + 5
   );
-  doc.text(`LÍQUIDO PAGABLE (80%): Bs ${liquido_pagable.toFixed(2)}`, 18, y_resumen + 12);
+  doc.text(`LÍQUIDO PAGABLE (80%): Bs ${liquido_pagable.toFixed(2)}`, 14, y_resumen + 10);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.8);
+  doc.setFontSize(6.5);
   doc.text(
     "Formulario para Contabilidad y RSD · Programa BUMAND",
-    192,
-    y_resumen + 12,
+    196,
+    y_resumen + 10,
     { align: "right", maxWidth: 96 }
   );
 
-  // Declaración jurada (solo primera oración)
-  const y_declaracion = y_resumen + 20;
+  // Declaración jurada compacta
+  const y_declaracion = y_resumen + 15.5;
   doc.setFillColor(...COLOR_GRIS_FONDO);
-  doc.roundedRect(14, y_declaracion, 182, 14, 2, 2, "F");
+  doc.roundedRect(10, y_declaracion, 190, 12, 2, 2, "F");
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.25);
-  doc.roundedRect(14, y_declaracion, 182, 14, 2, 2, "D");
+  doc.roundedRect(10, y_declaracion, 190, 12, 2, 2, "D");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.setTextColor(...COLOR_PRIMARIO);
-  doc.text("DECLARACIÓN JURADA:", 18, y_declaracion + 5);
-  doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text("DECLARACIÓN JURADA:", 14, y_declaracion + 4.3);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(6.5);
   doc.setTextColor(...COLOR_TEXTO_OSCURO);
   doc.text(
     "Declaro bajo juramento que los recorridos y gastos de transporte consignados en el presente formulario son verídicos y corresponden a mis actividades autorizadas en el Programa BUMAND.",
-    18,
-    y_declaracion + 9.5,
-    { maxWidth: 174 }
+    14,
+    y_declaracion + 8.2,
+    { maxWidth: 182 }
   );
 
   agregarPiePaginaYFirmas(doc, false, {
-    nombre_izquierda: becario.nombre,
+    nombre_izquierda: "",
     cargo_izquierda: "Firma del Estudiante",
-    nombre_derecha: becario.supervisor_nombre,
-    cargo_derecha: "Firma y Sello del Mentor",
-    y_contenido_fin: y_declaracion + 14,
+    nombre_derecha: "",
+    cargo_derecha: "Firma y sello del Mentor",
+    y_contenido_fin: y_declaracion + 12,
+    compacto: true,
   });
   return doc.output("blob");
 }
@@ -1555,10 +1613,10 @@ export function generarPdfAsistenciaMensual(
   );
 
   agregarPiePaginaYFirmas(doc, false, {
-    nombre_izquierda: becario.nombre,
+    nombre_izquierda: "",
     cargo_izquierda: "Firma del Estudiante",
-    nombre_derecha: becario.supervisor_nombre,
-    cargo_derecha: "Firma y Sello del Mentor",
+    nombre_derecha: "",
+    cargo_derecha: "Firma y sello del Mentor",
     y_contenido_fin: y_resumen + 14,
   });
   return doc.output("blob");
@@ -1942,7 +2000,7 @@ export function generarPdfEscuelaLideres(
   agregarMembreteInstitucional(
     doc,
     "REPORTE DE ASISTENCIA ESCUELA DE LÍDERES (MULTAS Y PERMISOS)",
-    `Hora oficial de ingreso: 14:30 · Nómina enlazada con permisos y sanciones · Intervalo: ${fecha_inicio} al ${fecha_fin}`,
+    `DETALLE CRONOLÓGICO DE ASISTENCIAS, PERMISOS Y MULTAS · Hora oficial: 14:30 · Intervalo: ${fecha_inicio} al ${fecha_fin}`,
     true
   );
 
@@ -1954,7 +2012,7 @@ export function generarPdfEscuelaLideres(
     sanitizarTextoPdf(f.hora_programada || "14:30"),
     sanitizarTextoPdf(f.hora_gps || "-"),
     f.retraso_min > 0 ? `+${f.retraso_min} m` : "0 m",
-    sanitizarTextoPdf(f.permiso || "SIN PERMISO"),
+    formatearEstadoLimpioPdf(f.permiso, "SIN PERMISO"),
     `Bs ${Number(f.multa_bs || 0).toFixed(2)}`,
     sanitizarTextoPdf(f.estado_final || "PUNTUAL"),
   ]);
@@ -2401,7 +2459,7 @@ async function generarEscuelaLideresVivo(
       hora_programada: "14:30",
       hora_gps: r.hora_ingreso || "-",
       retraso_min: retraso,
-      permiso: perm ? String(perm.estado || "PENDIENTE").toUpperCase() : "SIN PERMISO",
+      permiso: perm ? formatearEstadoLimpioPdf(perm.estado, "PENDIENTE") : "SIN PERMISO",
       multa_bs: Number(multa.toFixed(2)),
       estado_final,
     };
