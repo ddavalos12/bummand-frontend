@@ -533,7 +533,9 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
     estado: string;
     convalidado?: boolean;
     iglesia_nombre?: string | null;
+    iglesia_direccion?: string | null;
     pastor_nombre?: string | null;
+    pastor_correo?: string | null;
     pastor_celular?: string | null;
     campos_formulario?: Record<string, unknown> | null;
     archivo_pdf?: string | null;
@@ -1534,14 +1536,29 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
               {becario_f03_seleccionado && (
                 <div className="pt-2">
                   <FormularioF03
+                    key={becario_f03_seleccionado.becario_id}
                     becario_id={becario_f03_seleccionado.becario_id}
                     becario_ci={becario_f03_seleccionado.ci}
                     nombre_becario_inicial={becario_f03_seleccionado.nombre}
                     iglesia_actual={becario_f03_seleccionado.iglesia_nombre || undefined}
                     pastor_actual={becario_f03_seleccionado.pastor_nombre || undefined}
                     celular_actual={becario_f03_seleccionado.pastor_celular || undefined}
-                    puntaje_inicial={becario_f03_seleccionado.puntaje || undefined}
-                    datos_f03={becario_f03_seleccionado.campos_formulario || undefined}
+                    puntaje_inicial={becario_f03_seleccionado.puntaje ?? undefined}
+                    datos_f03={
+                      becario_f03_seleccionado.campos_formulario
+                        ? {
+                            ...becario_f03_seleccionado.campos_formulario,
+                            ...(becario_f03_seleccionado.pastor_correo &&
+                            !becario_f03_seleccionado.campos_formulario.pastor_correo
+                              ? { pastor_correo: becario_f03_seleccionado.pastor_correo }
+                              : {}),
+                            ...(becario_f03_seleccionado.iglesia_direccion &&
+                            !becario_f03_seleccionado.campos_formulario.iglesia_direccion
+                              ? { iglesia_direccion: becario_f03_seleccionado.iglesia_direccion }
+                              : {}),
+                          }
+                        : undefined
+                    }
                     archivo_pdf_inicial={becario_f03_seleccionado.archivo_pdf || null}
                     documento_firmado_inicial={becario_f03_seleccionado.documento_firmado || null}
                     solo_lectura={true}
@@ -1592,6 +1609,7 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                         )
                       );
                       set_modal_evaluar_f03_abierto(false);
+                      void cargarNominaF03();
                     }}
                     alCerrar={() => set_modal_evaluar_f03_abierto(false)}
                     alCancelar={() => set_modal_evaluar_f03_abierto(false)}

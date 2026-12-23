@@ -218,19 +218,33 @@ export function FormularioF03({
   // Sección II: Preguntas 1 a 13
   const [becario_nombre, set_becario_nombre] = useState(nombre_becario_inicial);
   const [frecuencia_asistencia, set_frecuencia_asistencia] = useState(
-    (datos_f03?.frecuencia_asistencia as string) || (datos_f03?.p5_puntualidad as string) || ""
+    (datos_f03?.frecuencia_asistencia as string) ||
+      (datos_f03?.frecuencia as string) ||
+      (datos_f03?.p5_puntualidad as string) ||
+      ""
   );
   const [demuestra_compromiso, set_demuestra_compromiso] = useState(
-    (datos_f03?.demuestra_compromiso as string) || (datos_f03?.p7_actitud as string) || ""
+    (datos_f03?.demuestra_compromiso as string) ||
+      (datos_f03?.compromiso as string) ||
+      (datos_f03?.p7_actitud as string) ||
+      ""
   );
   const [ocupa_cargo, set_ocupa_cargo] = useState(
-    (datos_f03?.ocupa_cargo as string) || ""
+    (datos_f03?.ocupa_cargo as string) ||
+      (datos_f03?.cargo_iglesia === "Sí" || datos_f03?.cargo_iglesia === "No"
+        ? (datos_f03.cargo_iglesia as string)
+        : "")
   );
   const [cargo_actual, set_cargo_actual] = useState(
-    (datos_f03?.cargo_actual as string) || (datos_f03?.cargo_2025 as string) || (datos_f03?.p4_actividades as string) || ""
+    (datos_f03?.cargo_actual as string) ||
+      (datos_f03?.cargo_2025 as string) ||
+      (datos_f03?.p4_actividades as string) ||
+      ""
   );
   const [cumplimiento_cargos, set_cumplimiento_cargos] = useState(
-    (datos_f03?.cumplimiento_cargos as string) || ""
+    (datos_f03?.cumplimiento_cargos as string) ||
+      (datos_f03?.cumplimiento as string) ||
+      ""
   );
 
   const [pregunta_conviccion, set_pregunta_conviccion] = useState(
@@ -265,9 +279,13 @@ export function FormularioF03({
   const [declara_nombre, set_declara_nombre] = useState(
     (datos_f03?.declara_nombre as string) || pastor_actual || (lista_iglesias[0] as any)?.pastor_nombre || ""
   );
-  const [declara_ci, set_declara_ci] = useState((datos_f03?.declara_ci as string) || "");
+  const [declara_ci, set_declara_ci] = useState(
+    (datos_f03?.declara_ci as string) || (datos_f03?.declaracion_ci as string) || ""
+  );
   const [declara_aceptada, set_declara_aceptada] = useState(
-    datos_f03?.declara_aceptada !== undefined ? Boolean(datos_f03.declara_aceptada) : false
+    datos_f03?.declara_aceptada !== undefined || datos_f03?.declara_conforme !== undefined
+      ? Boolean(datos_f03.declara_aceptada ?? datos_f03.declara_conforme)
+      : false
   );
 
   // Sincronizar dinámicamente cuando cambian las props iniciales o datos_f03 del becario seleccionado
@@ -292,20 +310,26 @@ export function FormularioF03({
       if (datos_f03.lider_nombre) set_lider_nombre(String(datos_f03.lider_nombre));
       if (datos_f03.lider_cargo) set_lider_cargo(String(datos_f03.lider_cargo));
 
-      if (datos_f03.frecuencia_asistencia || datos_f03.p5_puntualidad) {
-        set_frecuencia_asistencia(String(datos_f03.frecuencia_asistencia || datos_f03.p5_puntualidad));
+      if (datos_f03.frecuencia_asistencia || datos_f03.frecuencia || datos_f03.p5_puntualidad) {
+        set_frecuencia_asistencia(
+          String(datos_f03.frecuencia_asistencia || datos_f03.frecuencia || datos_f03.p5_puntualidad)
+        );
       }
-      if (datos_f03.demuestra_compromiso || datos_f03.p7_actitud) {
-        set_demuestra_compromiso(String(datos_f03.demuestra_compromiso || datos_f03.p7_actitud));
+      if (datos_f03.demuestra_compromiso || datos_f03.compromiso || datos_f03.p7_actitud) {
+        set_demuestra_compromiso(
+          String(datos_f03.demuestra_compromiso || datos_f03.compromiso || datos_f03.p7_actitud)
+        );
       }
       if (datos_f03.ocupa_cargo !== undefined) {
         set_ocupa_cargo(String(datos_f03.ocupa_cargo));
+      } else if (datos_f03.cargo_iglesia === "Sí" || datos_f03.cargo_iglesia === "No") {
+        set_ocupa_cargo(String(datos_f03.cargo_iglesia));
       }
       if (datos_f03.cargo_actual || datos_f03.cargo_2025 || datos_f03.p4_actividades) {
         set_cargo_actual(String(datos_f03.cargo_actual || datos_f03.cargo_2025 || datos_f03.p4_actividades));
       }
-      if (datos_f03.cumplimiento_cargos) {
-        set_cumplimiento_cargos(String(datos_f03.cumplimiento_cargos));
+      if (datos_f03.cumplimiento_cargos || datos_f03.cumplimiento) {
+        set_cumplimiento_cargos(String(datos_f03.cumplimiento_cargos || datos_f03.cumplimiento));
       }
 
       set_pregunta_conviccion(
@@ -337,8 +361,12 @@ export function FormularioF03({
       );
 
       if (datos_f03.declara_nombre) set_declara_nombre(String(datos_f03.declara_nombre));
-      if (datos_f03.declara_ci) set_declara_ci(String(datos_f03.declara_ci));
-      if (datos_f03.declara_aceptada !== undefined) set_declara_aceptada(Boolean(datos_f03.declara_aceptada));
+      if (datos_f03.declara_ci || datos_f03.declaracion_ci) {
+        set_declara_ci(String(datos_f03.declara_ci || datos_f03.declaracion_ci));
+      }
+      if (datos_f03.declara_aceptada !== undefined || datos_f03.declara_conforme !== undefined) {
+        set_declara_aceptada(Boolean(datos_f03.declara_aceptada ?? datos_f03.declara_conforme));
+      }
       if (datos_f03.puntaje_f03 !== undefined && datos_f03.puntaje_f03 !== null) {
         set_puntaje_f03(Number(datos_f03.puntaje_f03));
       }
@@ -400,11 +428,14 @@ export function FormularioF03({
           // Catálogo opcional
         }
       }
-      if (becario_id && (!datos_f03 || !documento_firmado_inicial)) {
+      if (becario_id) {
         try {
           const resp = await clienteApi.get<any>(`/evaluaciones/f03/becario/${becario_id}`);
           if (!activo || !resp) return;
           if (resp.estado) set_estado_remoto(String(resp.estado));
+          if (resp.puntaje !== undefined && resp.puntaje !== null) {
+            set_puntaje_f03(Number(resp.puntaje));
+          }
           if (resp.observaciones && (resp.estado === "observado" || resp.estado === "observada")) {
             set_observacion_vigente(String(resp.observaciones));
             set_motivo_observacion(String(resp.observaciones));
@@ -419,39 +450,74 @@ export function FormularioF03({
                 "Formulario_F03_Firmado.pdf",
             });
           }
-          if (!datos_f03) {
-            if (resp.pastor_nombre) set_pastor_nombre(String(resp.pastor_nombre));
-            if (resp.pastor_correo) set_pastor_correo(String(resp.pastor_correo));
-            if (resp.pastor_celular) set_pastor_celular(String(resp.pastor_celular));
-            if (resp.iglesia_nombre) set_iglesia_nombre(String(resp.iglesia_nombre));
-            if (resp.iglesia_direccion) set_iglesia_direccion(String(resp.iglesia_direccion));
-            const cf = (resp.campos_formulario || {}) as Record<string, unknown>;
+          const cf = (resp.campos_formulario || {}) as Record<string, unknown>;
+          const tiene_datos_remotos = Boolean(resp.evaluacion_id) || Object.keys(cf).length > 0;
+          if (resp.pastor_nombre) set_pastor_nombre(String(resp.pastor_nombre));
+          if (resp.pastor_correo) set_pastor_correo(String(resp.pastor_correo));
+          if (resp.pastor_celular) set_pastor_celular(String(resp.pastor_celular));
+          if (resp.iglesia_nombre) set_iglesia_nombre(String(resp.iglesia_nombre));
+          if (resp.iglesia_direccion) set_iglesia_direccion(String(resp.iglesia_direccion));
+          if (tiene_datos_remotos) {
             if (cf.lider_nombre) set_lider_nombre(String(cf.lider_nombre));
             if (cf.lider_cargo) set_lider_cargo(String(cf.lider_cargo));
-            if (cf.frecuencia_asistencia || cf.frecuencia) {
-              set_frecuencia_asistencia(String(cf.frecuencia_asistencia || cf.frecuencia));
+            if (cf.frecuencia_asistencia || cf.frecuencia || cf.p5_puntualidad) {
+              set_frecuencia_asistencia(
+                String(cf.frecuencia_asistencia || cf.frecuencia || cf.p5_puntualidad)
+              );
             }
-            if (cf.demuestra_compromiso || cf.compromiso) {
-              set_demuestra_compromiso(String(cf.demuestra_compromiso || cf.compromiso));
+            if (cf.demuestra_compromiso || cf.compromiso || cf.p7_actitud) {
+              set_demuestra_compromiso(
+                String(cf.demuestra_compromiso || cf.compromiso || cf.p7_actitud)
+              );
             }
-            if (cf.ocupa_cargo) set_ocupa_cargo(String(cf.ocupa_cargo));
-            if (cf.cargo_actual || cf.cargo_2025) {
-              set_cargo_actual(String(cf.cargo_actual || cf.cargo_2025));
+            if (cf.ocupa_cargo !== undefined && cf.ocupa_cargo !== null && cf.ocupa_cargo !== "") {
+              set_ocupa_cargo(String(cf.ocupa_cargo));
+            } else if (cf.cargo_iglesia === "Sí" || cf.cargo_iglesia === "No") {
+              set_ocupa_cargo(String(cf.cargo_iglesia));
+            }
+            if (cf.cargo_actual || cf.cargo_2025 || cf.p4_actividades) {
+              set_cargo_actual(String(cf.cargo_actual || cf.cargo_2025 || cf.p4_actividades));
             }
             if (cf.cumplimiento_cargos || cf.cumplimiento) {
               set_cumplimiento_cargos(String(cf.cumplimiento_cargos || cf.cumplimiento));
             }
-            if (cf.conviccion_llamado) set_pregunta_conviccion(String(cf.conviccion_llamado));
-            if (cf.ejemplo_congregacion) set_pregunta_ejemplo(String(cf.ejemplo_congregacion));
-            if (cf.compromiso_capacitaciones) set_pregunta_capacitaciones(String(cf.compromiso_capacitaciones));
-            if (cf.testimonio_cristiano) set_pregunta_testimonio(String(cf.testimonio_cristiano));
-            if (cf.relacion_miembros) set_pregunta_relacion(String(cf.relacion_miembros));
-            if (cf.desarrollo_nuevos_lideres) set_pregunta_nuevos_lideres(String(cf.desarrollo_nuevos_lideres));
-            if (cf.fortalezas) set_pregunta_fortalezas(String(cf.fortalezas));
-            if (cf.debilidades) set_pregunta_debilidades(String(cf.debilidades));
-            if (cf.opinion_general) set_pregunta_opinion(String(cf.opinion_general));
+            if (cf.conviccion_llamado || cf.p1_conviccion) {
+              set_pregunta_conviccion(String(cf.conviccion_llamado || cf.p1_conviccion));
+            }
+            if (cf.ejemplo_congregacion || cf.p2_ejemplo) {
+              set_pregunta_ejemplo(String(cf.ejemplo_congregacion || cf.p2_ejemplo));
+            }
+            if (cf.compromiso_capacitaciones || cf.p3_capacitaciones) {
+              set_pregunta_capacitaciones(
+                String(cf.compromiso_capacitaciones || cf.p3_capacitaciones)
+              );
+            }
+            if (cf.testimonio_cristiano || cf.p8_testimonio) {
+              set_pregunta_testimonio(String(cf.testimonio_cristiano || cf.p8_testimonio));
+            }
+            if (cf.relacion_miembros || cf.p9_relacion_miembros) {
+              set_pregunta_relacion(String(cf.relacion_miembros || cf.p9_relacion_miembros));
+            }
+            if (cf.desarrollo_nuevos_lideres || cf.p6_liderazgo) {
+              set_pregunta_nuevos_lideres(
+                String(cf.desarrollo_nuevos_lideres || cf.p6_liderazgo)
+              );
+            }
+            if (cf.fortalezas || cf.p10_fortalezas) {
+              set_pregunta_fortalezas(String(cf.fortalezas || cf.p10_fortalezas));
+            }
+            if (cf.debilidades || cf.p11_debilidades || cf.p12_aspectos_mejorar) {
+              set_pregunta_debilidades(
+                String(cf.debilidades || cf.p11_debilidades || cf.p12_aspectos_mejorar)
+              );
+            }
+            if (cf.opinion_general || cf.p13_recomendacion) {
+              set_pregunta_opinion(String(cf.opinion_general || cf.p13_recomendacion));
+            }
             if (cf.declara_nombre) set_declara_nombre(String(cf.declara_nombre));
-            if (cf.declara_ci) set_declara_ci(String(cf.declara_ci));
+            if (cf.declara_ci || cf.declaracion_ci) {
+              set_declara_ci(String(cf.declara_ci || cf.declaracion_ci));
+            }
             if (cf.declara_aceptada !== undefined || cf.declara_conforme !== undefined) {
               set_declara_aceptada(Boolean(cf.declara_aceptada ?? cf.declara_conforme));
             }
@@ -516,6 +582,7 @@ export function FormularioF03({
       demuestra_compromiso,
       ocupa_cargo,
       cargo_actual,
+      cargo_2025: cargo_actual,
       cumplimiento_cargos,
       conviccion_llamado: pregunta_conviccion,
       ejemplo_congregacion: pregunta_ejemplo,
@@ -529,6 +596,7 @@ export function FormularioF03({
       declara_nombre,
       declara_ci,
       declara_aceptada,
+      declara_conforme: declara_aceptada,
       convalidado: aprobar_directo,
     };
 
@@ -636,6 +704,7 @@ export function FormularioF03({
       demuestra_compromiso,
       ocupa_cargo,
       cargo_actual,
+      cargo_2025: cargo_actual,
       cumplimiento_cargos,
       conviccion_llamado: pregunta_conviccion,
       ejemplo_congregacion: pregunta_ejemplo,
@@ -649,6 +718,7 @@ export function FormularioF03({
       declara_nombre,
       declara_ci,
       declara_aceptada,
+      declara_conforme: declara_aceptada,
       convalidado: false,
       observacion_administracion: motivo_limpio,
     };
