@@ -1356,7 +1356,7 @@ export function generarPdfExpedienteRecorridos(
 
   agregarMembreteInstitucional(
     doc,
-    "FORMULARIO PARA CONTABILIDAD Y RSD — PROGRAMA BUMAND",
+    "FORMULARIO PARA CONTABILIDAD — PROGRAMA BUMAND",
     `Expediente Mensual de Recorridos y Pasajes (80%) · Periodo: ${mes}`
   );
 
@@ -1469,7 +1469,7 @@ export function generarPdfExpedienteRecorridos(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(6.5);
   doc.text(
-    "Formulario para Contabilidad y RSD · Programa BUMAND",
+    "Formulario para Contabilidad · Programa BUMAND",
     196,
     y_resumen + 10,
     { align: "right", maxWidth: 96 }
