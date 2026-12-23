@@ -33,6 +33,7 @@ export interface DatosBecarioPdfCliente {
 }
 
 export interface OpcionesFirmaPdfCliente {
+  firma_unica_centrada?: string;
   nombre_izquierda?: string;
   cargo_izquierda?: string;
   nombre_derecha?: string;
@@ -599,80 +600,99 @@ function agregarPiePaginaYFirmas(
   const y_firma = opciones_firma?.compacto ? alto_pagina - 20 : alto_pagina - 24;
   const ancho_linea = apaisado ? 75 : 64;
 
-  const nombre_izquierda =
-    opciones_firma?.nombre_izquierda !== undefined
-      ? sanitizarTextoPdf(opciones_firma.nombre_izquierda)
-      : "Coordinación de Mentoría BUMAND";
-  const cargo_izquierda =
-    opciones_firma?.cargo_izquierda !== undefined
-      ? sanitizarTextoPdf(opciones_firma.cargo_izquierda)
-      : "MENTORÍA Y SEGUIMIENTO INSTITUCIONAL";
-  const nombre_derecha =
-    opciones_firma?.nombre_derecha !== undefined
-      ? sanitizarTextoPdf(opciones_firma.nombre_derecha)
-      : "Directiva Diaconía FRIF-IFD";
-  const cargo_derecha =
-    opciones_firma?.cargo_derecha !== undefined
-      ? sanitizarTextoPdf(opciones_firma.cargo_derecha)
-      : "CONFORMIDAD INSTITUCIONAL";
+  const firma_unica = opciones_firma?.firma_unica_centrada
+    ? sanitizarTextoPdf(opciones_firma.firma_unica_centrada)
+    : "";
 
-  // Firma 1: Izquierda
-  const x_firma1 = apaisado ? 40 : 23;
-  doc.setDrawColor(...COLOR_PRIMARIO);
-  doc.setLineWidth(0.5);
-  doc.line(x_firma1, y_firma, x_firma1 + ancho_linea, y_firma);
+  if (firma_unica) {
+    const x_firma_centro = (ancho_pagina - ancho_linea) / 2;
+    doc.setDrawColor(...COLOR_PRIMARIO);
+    doc.setLineWidth(0.5);
+    doc.line(x_firma_centro, y_firma, x_firma_centro + ancho_linea, y_firma);
 
-  doc.setTextColor(...COLOR_TEXTO_OSCURO);
-  if (nombre_izquierda) {
+    doc.setTextColor(...COLOR_TEXTO_OSCURO);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.text(nombre_izquierda, x_firma1 + ancho_linea / 2, y_firma + 4, {
+    doc.setFontSize(8);
+    doc.text(firma_unica, ancho_pagina / 2, y_firma + 4.5, {
       align: "center",
       maxWidth: ancho_linea + 10,
     });
-    if (cargo_izquierda) {
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.5);
-      doc.text(cargo_izquierda, x_firma1 + ancho_linea / 2, y_firma + 7.5, {
+  } else {
+    const nombre_izquierda =
+      opciones_firma?.nombre_izquierda !== undefined
+        ? sanitizarTextoPdf(opciones_firma.nombre_izquierda)
+        : "Coordinación de Mentoría BUMAND";
+    const cargo_izquierda =
+      opciones_firma?.cargo_izquierda !== undefined
+        ? sanitizarTextoPdf(opciones_firma.cargo_izquierda)
+        : "MENTORÍA Y SEGUIMIENTO INSTITUCIONAL";
+    const nombre_derecha =
+      opciones_firma?.nombre_derecha !== undefined
+        ? sanitizarTextoPdf(opciones_firma.nombre_derecha)
+        : "Directiva Diaconía FRIF-IFD";
+    const cargo_derecha =
+      opciones_firma?.cargo_derecha !== undefined
+        ? sanitizarTextoPdf(opciones_firma.cargo_derecha)
+        : "CONFORMIDAD INSTITUCIONAL";
+
+    // Firma 1: Izquierda
+    const x_firma1 = apaisado ? 40 : 23;
+    doc.setDrawColor(...COLOR_PRIMARIO);
+    doc.setLineWidth(0.5);
+    doc.line(x_firma1, y_firma, x_firma1 + ancho_linea, y_firma);
+
+    doc.setTextColor(...COLOR_TEXTO_OSCURO);
+    if (nombre_izquierda) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.text(nombre_izquierda, x_firma1 + ancho_linea / 2, y_firma + 4, {
+        align: "center",
+        maxWidth: ancho_linea + 10,
+      });
+      if (cargo_izquierda) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(6.5);
+        doc.text(cargo_izquierda, x_firma1 + ancho_linea / 2, y_firma + 7.5, {
+          align: "center",
+          maxWidth: ancho_linea + 10,
+        });
+      }
+    } else if (cargo_izquierda) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.text(cargo_izquierda, x_firma1 + ancho_linea / 2, y_firma + 4.5, {
         align: "center",
         maxWidth: ancho_linea + 10,
       });
     }
-  } else if (cargo_izquierda) {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.text(cargo_izquierda, x_firma1 + ancho_linea / 2, y_firma + 4.5, {
-      align: "center",
-      maxWidth: ancho_linea + 10,
-    });
-  }
 
-  // Firma 2: Derecha
-  const x_firma2 = apaisado ? ancho_pagina - 40 - ancho_linea : ancho_pagina - 23 - ancho_linea;
-  doc.line(x_firma2, y_firma, x_firma2 + ancho_linea, y_firma);
+    // Firma 2: Derecha
+    const x_firma2 = apaisado ? ancho_pagina - 40 - ancho_linea : ancho_pagina - 23 - ancho_linea;
+    doc.line(x_firma2, y_firma, x_firma2 + ancho_linea, y_firma);
 
-  if (nombre_derecha) {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.text(nombre_derecha, x_firma2 + ancho_linea / 2, y_firma + 4, {
-      align: "center",
-      maxWidth: ancho_linea + 10,
-    });
-    if (cargo_derecha) {
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.5);
-      doc.text(cargo_derecha, x_firma2 + ancho_linea / 2, y_firma + 7.5, {
+    if (nombre_derecha) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.text(nombre_derecha, x_firma2 + ancho_linea / 2, y_firma + 4, {
+        align: "center",
+        maxWidth: ancho_linea + 10,
+      });
+      if (cargo_derecha) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(6.5);
+        doc.text(cargo_derecha, x_firma2 + ancho_linea / 2, y_firma + 7.5, {
+          align: "center",
+          maxWidth: ancho_linea + 10,
+        });
+      }
+    } else if (cargo_derecha) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.text(cargo_derecha, x_firma2 + ancho_linea / 2, y_firma + 4.5, {
         align: "center",
         maxWidth: ancho_linea + 10,
       });
     }
-  } else if (cargo_derecha) {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.text(cargo_derecha, x_firma2 + ancho_linea / 2, y_firma + 4.5, {
-      align: "center",
-      maxWidth: ancho_linea + 10,
-    });
   }
 
   // Franja inferior con número de página y sello de autenticidad
@@ -2221,7 +2241,9 @@ export function generarPdfEscuelaLideres(
     margin: { left: 10, right: 10, bottom: 32 },
   });
 
-  agregarPiePaginaYFirmas(doc, false);
+  agregarPiePaginaYFirmas(doc, false, {
+    firma_unica_centrada: "Tesorero Bumand",
+  });
   return doc.output("blob");
 }
 
