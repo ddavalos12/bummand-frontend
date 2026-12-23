@@ -30,6 +30,7 @@ import {
   KeyRound,
   Sparkles,
   Loader2,
+  Edit2,
 } from "lucide-react";
 import { VisorGoogleMapsGeocerca } from "./visor-google-maps-geocerca";
 import { SelectorUbicacionGoogleMaps } from "./selector-ubicacion-google-maps";
@@ -58,13 +59,77 @@ export interface SedePractica {
   bloques: BloqueSede[];
 }
 
+const RADIO_MINIMO_M = 20;
+const RADIO_MAXIMO_M = 250;
+const RADIO_RECOMENDADO_POR_DEFECTO_M = 100;
+const PRESETS_RADIO_URBANO_M = [80, 100, 120, 150, 200, 250] as const;
+
+function limpiarNombreBloque(valor: unknown): string {
+  return String(valor ?? "")
+    .replace(/^[\[\]"'\s]+|[\[\]"'\s]+$/g, "")
+    .replace(/\\"/g, '"')
+    .trim();
+}
+
+export function normalizarBloquesSede(bloques_crudos: unknown): string[] {
+  const resultado: string[] = [];
+
+  const agregarDesdeValor = (entrada: unknown): void => {
+    if (entrada == null) return;
+
+    if (Array.isArray(entrada)) {
+      const unido = entrada
+        .map((item) => String(item ?? "").trim())
+        .filter(Boolean)
+        .join(",");
+      if (unido.startsWith("[") && unido.endsWith("]")) {
+        try {
+          const parseado = JSON.parse(unido);
+          if (Array.isArray(parseado)) {
+            parseado.forEach(agregarDesdeValor);
+            return;
+          }
+        } catch {
+          // Continuar con procesamiento elemento por elemento
+        }
+      }
+      entrada.forEach(agregarDesdeValor);
+      return;
+    }
+
+    if (typeof entrada === "string") {
+      const texto = entrada.trim();
+      if (!texto) return;
+
+      if (
+        (texto.startsWith("[") && texto.endsWith("]")) ||
+        (texto.startsWith('"') && texto.endsWith('"'))
+      ) {
+        try {
+          const parseado = JSON.parse(texto);
+          agregarDesdeValor(parseado);
+          return;
+        } catch {
+          // Si falla el parseo JSON, limpiar delimitadores residuales
+        }
+      }
+
+      const limpio = limpiarNombreBloque(texto);
+      if (limpio) resultado.push(limpio);
+    }
+  };
+
+  agregarDesdeValor(bloques_crudos);
+
+  const unicos = Array.from(new Set(resultado.filter(Boolean)));
+  return unicos.length > 0 ? unicos : ["Bloque A (Administración Central)"];
+}
+
 function mapearLugarPractica(lugar: any, conteo_becarios: Map<number, number>): SedePractica {
   const lat = Number(lugar.latitud) || -16.500054;
   const lng = Number(lugar.longitud) || -68.173455;
-  const radio = Number(lugar.radio_tolerancia_m ?? lugar.radioToleranciaM ?? 60) || 60;
-  const nombres_bloques: string[] = Array.isArray(lugar.bloques) && lugar.bloques.length > 0
-    ? lugar.bloques
-    : ["Bloque A (Administración Central)"];
+  const radio = Number(lugar.radio_tolerancia_m ?? lugar.radioToleranciaM ?? 80) || 80;
+  const nombres_bloques = normalizarBloquesSede(lugar.bloques);
 
   const bloques: BloqueSede[] = nombres_bloques.map((nombre_blq, idx) => ({
     id: `bloque-${idx + 1}`,
@@ -149,8 +214,21 @@ export function MapaLugaresPractica() {
   const [dir_sede, set_dir_sede] = useState("");
   const [lat_nueva, set_lat_nueva] = useState("-16.500000");
   const [lng_nueva, set_lng_nueva] = useState("-68.170000");
-  const [radio_nuevo, set_radio_nuevo] = useState("80");
+  const [radio_nuevo, set_radio_nuevo] = useState(String(RADIO_RECOMENDADO_POR_DEFECTO_M));
   const [incluir_bloque_b, set_incluir_bloque_b] = useState(true);
+  const [guardando_sede, set_guardando_sede] = useState(false);
+
+  // Formulario editar sede existente (coordenadas, nombre, dirección, radio y bloques)
+  const [modal_editar_abierto, set_modal_editar_abierto] = useState(false);
+  const [edit_sede_id, set_edit_sede_id] = useState<number | null>(null);
+  const [edit_nombre_sede, set_edit_nombre_sede] = useState("");
+  const [edit_dir_sede, set_edit_dir_sede] = useState("");
+  const [edit_lat, set_edit_lat] = useState("-16.500000");
+  const [edit_lng, set_edit_lng] = useState("-68.170000");
+  const [edit_radio, set_edit_radio] = useState(String(RADIO_RECOMENDADO_POR_DEFECTO_M));
+  const [edit_bloques_texto, set_edit_bloques_texto] = useState("");
+  const [guardando_edicion_sede, set_guardando_edicion_sede] = useState(false);
+  const [guardando_radio, set_guardando_radio] = useState(false);
 
   const {
     confirmarCierreSinCompletar,
@@ -186,22 +264,91 @@ export function MapaLugaresPractica() {
     set_radio_editado(sede.radio_tolerancia_m);
   };
 
+  const abrirModalEditarSede = (sede: SedePractica) => {
+    if (!es_admin) {
+      toast.error("Permiso denegado: Solo el Administrador puede editar sedes y coordenadas.");
+      return;
+    }
+    set_edit_sede_id(sede.id);
+    set_edit_nombre_sede(sede.nombre);
+    set_edit_dir_sede(sede.direccion || "");
+    set_edit_lat(sede.latitud.toFixed(6));
+    set_edit_lng(sede.longitud.toFixed(6));
+    set_edit_radio(String(sede.radio_tolerancia_m));
+    set_edit_bloques_texto(sede.bloques.map((b) => b.nombre).join(", "));
+    set_modal_editar_abierto(true);
+  };
+
+  const manejarEditarSede = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!es_admin || !edit_sede_id) {
+      toast.error("Permiso denegado: Solo el Administrador puede modificar sedes.");
+      return;
+    }
+    const lat = Number.parseFloat(edit_lat);
+    const lng = Number.parseFloat(edit_lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      toast.error("Las coordenadas geográficas (latitud y longitud) deben ser numéricas válidas.");
+      return;
+    }
+    const radio_clamped = Math.min(
+      RADIO_MAXIMO_M,
+      Math.max(RADIO_MINIMO_M, Number.parseInt(edit_radio, 10) || RADIO_RECOMENDADO_POR_DEFECTO_M)
+    );
+    const bloques_limpios = normalizarBloquesSede(
+      edit_bloques_texto
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean)
+    );
+
+    set_guardando_edicion_sede(true);
+    try {
+      await clienteApi.put(`/api/lugares-practica/${edit_sede_id}`, {
+        nombre: edit_nombre_sede.trim(),
+        direccion: edit_dir_sede.trim(),
+        latitud: lat,
+        longitud: lng,
+        radio_tolerancia_m: radio_clamped,
+        bloques: bloques_limpios,
+      });
+      await cargarSedesDesdeBd(edit_sede_id);
+      set_modal_editar_abierto(false);
+      toast.success(`Sede "${edit_nombre_sede.trim()}" actualizada en base de datos.`, {
+        description: `Coordenadas (${lat.toFixed(6)}, ${lng.toFixed(6)}) · Radio ${radio_clamped} m reflejados en mapa.`,
+      });
+    } catch (err: any) {
+      toast.error("No se pudo actualizar la sede en base de datos.", {
+        description: err?.message || "Verifique los datos ingresados e intente nuevamente.",
+      });
+    } finally {
+      set_guardando_edicion_sede(false);
+    }
+  };
+
   const manejarActualizarRadio = async () => {
     if (!es_admin || !sede_seleccionada) {
       toast.error("Permiso denegado: Solo el Administrador puede modificar parámetros de geocerca.");
       return;
     }
+    const radio_final = Math.min(
+      RADIO_MAXIMO_M,
+      Math.max(RADIO_MINIMO_M, Number(radio_editado) || RADIO_RECOMENDADO_POR_DEFECTO_M)
+    );
+    set_guardando_radio(true);
     try {
       await clienteApi.put(`/api/lugares-practica/${sede_seleccionada.id}`, {
-        radio_tolerancia_m: radio_editado,
+        radio_tolerancia_m: radio_final,
       });
-      set_sedes((prev) =>
-        prev.map((s) => (s.id === sede_seleccionada.id ? { ...s, radio_tolerancia_m: radio_editado } : s))
-      );
-      set_sede_seleccionada((prev) => (prev ? { ...prev, radio_tolerancia_m: radio_editado } : prev));
-      toast.success(`Geocerca actualizada en base de datos: Radio calibrado a ${radio_editado} metros.`);
-    } catch {
-      toast.error("No se pudo actualizar el radio de geocerca en la base de datos.");
+      set_radio_editado(radio_final);
+      await cargarSedesDesdeBd(sede_seleccionada.id);
+      toast.success(`Geocerca actualizada en base de datos: Radio calibrado a ${radio_final} metros.`);
+    } catch (err: any) {
+      toast.error("No se pudo actualizar el radio de geocerca en la base de datos.", {
+        description: err?.message || "Intente nuevamente.",
+      });
+    } finally {
+      set_guardando_radio(false);
     }
   };
 
@@ -212,13 +359,21 @@ export function MapaLugaresPractica() {
       return;
     }
 
-    const lat = parseFloat(lat_nueva);
-    const lng = parseFloat(lng_nueva);
-    const radio = parseInt(radio_nuevo, 10) || 80;
+    const lat = Number.parseFloat(lat_nueva);
+    const lng = Number.parseFloat(lng_nueva);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      toast.error("Las coordenadas geográficas (latitud y longitud) deben ser válidas.");
+      return;
+    }
+    const radio = Math.min(
+      RADIO_MAXIMO_M,
+      Math.max(RADIO_MINIMO_M, Number.parseInt(radio_nuevo, 10) || RADIO_RECOMENDADO_POR_DEFECTO_M)
+    );
     const bloques_nombres = incluir_bloque_b
       ? ["Bloque A (Principal)", "Bloque B (Auditorio / Servicios)"]
       : ["Bloque A (Principal)"];
 
+    set_guardando_sede(true);
     try {
       const creada = await clienteApi.post<any>("/api/lugares-practica", {
         nombre: nombre_sede.trim(),
@@ -231,10 +386,17 @@ export function MapaLugaresPractica() {
       await cargarSedesDesdeBd(creada?.id);
       set_nombre_sede("");
       set_dir_sede("");
+      set_radio_nuevo(String(RADIO_RECOMENDADO_POR_DEFECTO_M));
       set_modal_abierto(false);
-      toast.success(`Sede "${nombre_sede.trim()}" registrada en base de datos.`);
-    } catch {
-      toast.error("No se pudo registrar la sede en la base de datos.");
+      toast.success(`Sede "${nombre_sede.trim()}" registrada en base de datos.`, {
+        description: `Coordenadas (${lat.toFixed(6)}, ${lng.toFixed(6)}) · Radio ${radio} m.`,
+      });
+    } catch (err: any) {
+      toast.error("No se pudo registrar la sede en la base de datos.", {
+        description: err?.message || "Verifique los campos e intente nuevamente.",
+      });
+    } finally {
+      set_guardando_sede(false);
     }
   };
 
@@ -317,16 +479,34 @@ export function MapaLugaresPractica() {
                       />
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
-                        <div className="sm:col-span-2 p-2.5 rounded-xl bg-slate-50 border border-[#E5E7EB] flex items-center justify-between gap-2 text-xs">
-                          <span className="text-muted-foreground font-medium">Ubicación fijada en mapa:</span>
-                          <span className="font-mono font-semibold text-[#035683]">
-                            {lat_nueva}, {lng_nueva}
-                          </span>
-                        </div>
                         <div className="space-y-1">
-                          <Label className="text-xs font-semibold">Radio de Tolerancia (metros)</Label>
+                          <Label className="text-xs font-semibold">Latitud WGS84</Label>
                           <Input
                             type="number"
+                            step="0.000001"
+                            value={lat_nueva}
+                            onChange={(e) => set_lat_nueva(e.target.value)}
+                            required
+                            className="h-9 font-mono text-xs border-[#E5E7EB]"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs font-semibold">Longitud WGS84</Label>
+                          <Input
+                            type="number"
+                            step="0.000001"
+                            value={lng_nueva}
+                            onChange={(e) => set_lng_nueva(e.target.value)}
+                            required
+                            className="h-9 font-mono text-xs border-[#E5E7EB]"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs font-semibold">Radio Tolerancia (m)</Label>
+                          <Input
+                            type="number"
+                            min={RADIO_MINIMO_M}
+                            max={RADIO_MAXIMO_M}
                             value={radio_nuevo}
                             onChange={(e) => set_radio_nuevo(e.target.value)}
                             required
@@ -334,6 +514,9 @@ export function MapaLugaresPractica() {
                           />
                         </div>
                       </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Recomendado para agencias urbanas: <strong className="text-[#035683]">80 m a 150 m</strong> (máximo calibrable: {RADIO_MAXIMO_M} m).
+                      </p>
                       <div className="p-3 bg-slate-50 border border-[#E5E7EB] rounded-xl text-xs space-y-2">
                         <Label className="font-semibold text-[#035683] flex items-center gap-1.5">
                           <Layers className="w-4 h-4 text-[#00ABBD]" />
@@ -364,9 +547,11 @@ export function MapaLugaresPractica() {
                       <Button
                         type="submit"
                         size="sm"
-                        className="h-9 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-xl shadow-sm"
+                        disabled={guardando_sede}
+                        className="h-9 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-xl shadow-sm flex items-center gap-1.5"
                       >
-                        Guardar Sede y Bloques
+                        {guardando_sede && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{guardando_sede ? "Guardando..." : "Guardar Sede y Bloques"}</span>
                       </Button>
                     </DialogFooter>
                   </form>
@@ -409,6 +594,20 @@ export function MapaLugaresPractica() {
                   <Badge variant="outline" className="font-mono text-[10px] border-[#E5E7EB] text-[#035683]">
                     {s.radio_tolerancia_m} m
                   </Badge>
+                  {es_admin && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        abrirModalEditarSede(s);
+                      }}
+                      className="h-6 w-6 p-0 text-[#035683] hover:text-[#00ABBD] hover:bg-sky-50 rounded-lg text-xs"
+                      title="Editar coordenadas, radio y bloques de la sede"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
                   {es_admin && sedes.length > 1 && (
                     <Button
                       size="sm"
@@ -440,9 +639,10 @@ export function MapaLugaresPractica() {
                 {s.bloques.map((blq) => (
                   <span
                     key={blq.id}
-                    className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-[#035683] font-medium"
+                    className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 text-[#035683] font-medium max-w-full truncate"
+                    title={blq.nombre}
                   >
-                    {blq.nombre.split(" ")[0]} {blq.nombre.split(" ")[1]}
+                    {blq.nombre}
                   </span>
                 ))}
               </div>
@@ -478,6 +678,17 @@ export function MapaLugaresPractica() {
               </CardDescription>
             </div>
             <div className="flex items-center gap-2">
+              {es_admin && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => abrirModalEditarSede(sede_seleccionada)}
+                  className="h-8 px-2.5 text-xs font-bold border-[#00ABBD]/50 text-[#035683] hover:bg-[#00ABBD]/10 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5 text-[#00ABBD]" />
+                  <span>Editar Sede / Pin</span>
+                </Button>
+              )}
               <Badge className="bg-[#035683] text-[#FFB600] font-mono text-xs px-3 py-1">
                 Radio: {radio_editado} m
               </Badge>
@@ -537,26 +748,31 @@ export function MapaLugaresPractica() {
                   )}
                 </h4>
                 <p className="text-xs text-muted-foreground">
-                  Ajusta la tolerancia para amortiguar el error atmosférico de GPS en dispositivos móviles (estándar: 50m a 100m).
+                  Ajusta la tolerancia para amortiguar la deriva GPS en interiores o zonas densas (recomendado para agencias urbanas: <strong className="text-[#035683]">80 m a 150 m</strong>; rango calibrable hasta {RADIO_MAXIMO_M} m).
                 </p>
               </div>
 
               {es_admin && (
                 <Button
                   size="sm"
+                  disabled={guardando_radio}
                   onClick={manejarActualizarRadio}
-                  className="h-9 px-4 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-lg text-xs flex items-center gap-1.5"
+                  className="h-9 px-4 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Check className="w-3.5 h-3.5" />
-                  Guardar Ajuste
+                  {guardando_radio ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>{guardando_radio ? "Guardando..." : "Guardar Ajuste"}</span>
                 </Button>
               )}
             </div>
 
             <div className="flex items-center gap-4">
               <Slider
-                min={20}
-                max={200}
+                min={RADIO_MINIMO_M}
+                max={RADIO_MAXIMO_M}
                 step={5}
                 disabled={!es_admin}
                 value={[radio_editado]}
@@ -568,15 +784,52 @@ export function MapaLugaresPractica() {
               <div className="w-24">
                 <Input
                   type="number"
+                  min={RADIO_MINIMO_M}
+                  max={RADIO_MAXIMO_M}
                   disabled={!es_admin}
                   value={radio_editado}
-                  onChange={(e) =>
-                    es_admin && set_radio_editado(parseInt(e.target.value, 10) || 50)
-                  }
+                  onChange={(e) => {
+                    if (!es_admin) return;
+                    const parsed = Number.parseInt(e.target.value, 10);
+                    if (Number.isFinite(parsed)) {
+                      set_radio_editado(Math.min(RADIO_MAXIMO_M, Math.max(RADIO_MINIMO_M, parsed)));
+                    }
+                  }}
                   className="h-9 font-mono text-xs text-center border-[#E5E7EB] disabled:bg-slate-100 disabled:opacity-75"
                 />
               </div>
             </div>
+
+            {es_admin && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] text-muted-foreground mr-1">Calibración rápida:</span>
+                {PRESETS_RADIO_URBANO_M.map((preset) => {
+                  const es_recomendado = preset >= 80 && preset <= 150;
+                  const activo = radio_editado === preset;
+                  return (
+                    <Button
+                      key={preset}
+                      type="button"
+                      size="sm"
+                      variant={activo ? "default" : "outline"}
+                      onClick={() => set_radio_editado(preset)}
+                      className={`h-6 px-2 text-[11px] font-mono rounded-md cursor-pointer ${
+                        activo
+                          ? "bg-[#035683] text-white"
+                          : es_recomendado
+                          ? "border-[#00ABBD]/50 text-[#035683] hover:bg-[#00ABBD]/10"
+                          : "border-[#E5E7EB] text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {preset} m{es_recomendado && !activo ? " ★" : ""}
+                    </Button>
+                  );
+                })}
+                <span className="text-[10px] text-[#00808E] font-medium ml-auto">
+                  ★ Rango recomendado urbano (80–150 m)
+                </span>
+              </div>
+            )}
 
             {!es_admin && (
               <p className="text-[11px] text-amber-800 flex items-center gap-1">
@@ -589,6 +842,129 @@ export function MapaLugaresPractica() {
         </>
         )}
       </Card>
+
+      {/* Modal de Edición de Sede, Coordenadas, Bloques y Radio */}
+      {es_admin && (
+        <Dialog open={modal_editar_abierto} onOpenChange={set_modal_editar_abierto}>
+          <DialogContent
+            showCloseButton={false}
+            className="sm:max-w-[580px] max-h-[92vh] flex flex-col p-0 overflow-hidden bg-white rounded-2xl border-[#E5E7EB] shadow-2xl"
+          >
+            <DialogHeader className="p-6 pb-4 border-b border-[#E5E7EB] shrink-0 bg-white">
+              <DialogTitle className="text-base font-bold text-[#035683] flex items-center gap-2">
+                <Edit2 className="w-5 h-5 text-[#00ABBD]" />
+                Editar Sede, Coordenadas WGS84 y Geocerca
+              </DialogTitle>
+            </DialogHeader>
+
+            <form onSubmit={manejarEditarSede} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+              <DialogBody className="p-6 space-y-3 overflow-y-auto flex-1 min-h-0">
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Nombre de la Sede / Agencia</Label>
+                  <Input
+                    value={edit_nombre_sede}
+                    onChange={(e) => set_edit_nombre_sede(e.target.value)}
+                    required
+                    className="h-9 border-[#E5E7EB]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Dirección</Label>
+                  <Input
+                    value={edit_dir_sede}
+                    onChange={(e) => set_edit_dir_sede(e.target.value)}
+                    className="h-9 border-[#E5E7EB]"
+                  />
+                </div>
+
+                <SelectorUbicacionGoogleMaps
+                  latitud={Number.parseFloat(edit_lat) || -16.500053}
+                  longitud={Number.parseFloat(edit_lng) || -68.173455}
+                  radio_tolerancia_m={
+                    Number.parseInt(edit_radio, 10) || RADIO_RECOMENDADO_POR_DEFECTO_M
+                  }
+                  alCambiarUbicacion={(lat, lng) => {
+                    set_edit_lat(lat.toFixed(6));
+                    set_edit_lng(lng.toFixed(6));
+                  }}
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Latitud WGS84</Label>
+                    <Input
+                      type="number"
+                      step="0.000001"
+                      value={edit_lat}
+                      onChange={(e) => set_edit_lat(e.target.value)}
+                      required
+                      className="h-9 font-mono text-xs border-[#E5E7EB]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Longitud WGS84</Label>
+                    <Input
+                      type="number"
+                      step="0.000001"
+                      value={edit_lng}
+                      onChange={(e) => set_edit_lng(e.target.value)}
+                      required
+                      className="h-9 font-mono text-xs border-[#E5E7EB]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Radio Tolerancia (m)</Label>
+                    <Input
+                      type="number"
+                      min={RADIO_MINIMO_M}
+                      max={RADIO_MAXIMO_M}
+                      value={edit_radio}
+                      onChange={(e) => set_edit_radio(e.target.value)}
+                      required
+                      className="h-9 font-mono text-xs border-[#E5E7EB]"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Recomendado: <strong className="text-[#035683]">80 m a 150 m</strong> para agencias urbanas (hasta {RADIO_MAXIMO_M} m).
+                </p>
+
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Bloques / Sub-ubicaciones (separados por coma)</Label>
+                  <Input
+                    placeholder="Ej. Bloque A (Principal), Agencia Rotativa"
+                    value={edit_bloques_texto}
+                    onChange={(e) => set_edit_bloques_texto(e.target.value)}
+                    className="h-9 text-xs border-[#E5E7EB]"
+                  />
+                </div>
+              </DialogBody>
+
+              <DialogFooter className="p-4 px-6 border-t border-[#E5E7EB] bg-[#F8F9FA]/90 shrink-0 mt-auto flex sm:justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={guardando_edicion_sede}
+                  onClick={() => set_modal_editar_abierto(false)}
+                  className="h-9 border-[#E5E7EB] rounded-xl hover:bg-slate-100"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={guardando_edicion_sede}
+                  className="h-9 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-xl shadow-sm flex items-center gap-1.5"
+                >
+                  {guardando_edicion_sede && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{guardando_edicion_sede ? "Guardando..." : "Guardar Cambios de Sede"}</span>
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Modal de Configuración de Clave API de Google Maps */}
       <Dialog open={modal_clave_abierto} onOpenChange={set_modal_clave_abierto}>

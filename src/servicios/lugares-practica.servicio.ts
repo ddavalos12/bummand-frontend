@@ -12,7 +12,10 @@ export interface LugarPractica {
   direccion?: string | null;
   latitud: number;
   longitud: number;
-  radio_tolerancia_metros: number;
+  radio_tolerancia_m: number;
+  /** @deprecated Alias legado; preferir siempre radio_tolerancia_m */
+  radio_tolerancia_metros?: number;
+  bloques?: string[];
   ciudad?: string | null;
   activo?: boolean;
   creado_en?: string;
@@ -24,8 +27,10 @@ export interface PeticionCrearLugarPractica {
   direccion?: string;
   latitud: number;
   longitud: number;
-  radio_tolerancia_metros: number;
-  ciudad?: string;
+  radio_tolerancia_m?: number;
+  /** @deprecated Alias legado; se normaliza a radio_tolerancia_m antes de enviar */
+  radio_tolerancia_metros?: number;
+  bloques?: string[];
 }
 
 export interface PeticionActualizarLugarPractica {
@@ -33,16 +38,45 @@ export interface PeticionActualizarLugarPractica {
   direccion?: string;
   latitud?: number;
   longitud?: number;
+  radio_tolerancia_m?: number;
+  /** @deprecated Alias legado; se normaliza a radio_tolerancia_m antes de enviar */
   radio_tolerancia_metros?: number;
-  ciudad?: string;
-  activo?: boolean;
+  bloques?: string[];
+}
+
+function normalizarLugarPracticaRespuesta(lugar: LugarPractica): LugarPractica {
+  const radio =
+    Number(
+      lugar.radio_tolerancia_m ??
+        (lugar as unknown as { radioToleranciaM?: number }).radioToleranciaM ??
+        lugar.radio_tolerancia_metros ??
+        60
+    ) || 60;
+
+  return {
+    ...lugar,
+    radio_tolerancia_m: radio,
+    radio_tolerancia_metros: radio,
+  };
+}
+
+function construirPayloadLugarPractica(
+  datos: PeticionCrearLugarPractica | PeticionActualizarLugarPractica
+): Record<string, unknown> {
+  const { radio_tolerancia_metros, ...resto } = datos;
+  const radio_resuelto = datos.radio_tolerancia_m ?? radio_tolerancia_metros;
+  return {
+    ...resto,
+    ...(radio_resuelto !== undefined ? { radio_tolerancia_m: Number(radio_resuelto) } : {}),
+  };
 }
 
 /**
  * Listar todas las agencias, sucursales y sedes de práctica con sus parámetros satelitales.
  */
 export async function listarLugaresPractica(): Promise<LugarPractica[]> {
-  return clienteApi.get<LugarPractica[]>(RUTAS_API.LUGARES_PRACTICA.BASE);
+  const lista = await clienteApi.get<LugarPractica[]>(RUTAS_API.LUGARES_PRACTICA.BASE);
+  return Array.isArray(lista) ? lista.map(normalizarLugarPracticaRespuesta) : [];
 }
 
 /**
@@ -51,7 +85,8 @@ export async function listarLugaresPractica(): Promise<LugarPractica[]> {
 export async function obtenerLugarPracticaPorId(
   id: number
 ): Promise<LugarPractica> {
-  return clienteApi.get<LugarPractica>(RUTAS_API.LUGARES_PRACTICA.POR_ID(id));
+  const lugar = await clienteApi.get<LugarPractica>(RUTAS_API.LUGARES_PRACTICA.POR_ID(id));
+  return normalizarLugarPracticaRespuesta(lugar);
 }
 
 /**
@@ -60,7 +95,11 @@ export async function obtenerLugarPracticaPorId(
 export async function crearLugarPractica(
   datos: PeticionCrearLugarPractica
 ): Promise<LugarPractica> {
-  return clienteApi.post<LugarPractica>(RUTAS_API.LUGARES_PRACTICA.BASE, datos);
+  const creado = await clienteApi.post<LugarPractica>(
+    RUTAS_API.LUGARES_PRACTICA.BASE,
+    construirPayloadLugarPractica(datos)
+  );
+  return normalizarLugarPracticaRespuesta(creado);
 }
 
 /**
@@ -70,10 +109,11 @@ export async function actualizarLugarPractica(
   id: number,
   datos: PeticionActualizarLugarPractica
 ): Promise<LugarPractica> {
-  return clienteApi.put<LugarPractica>(
+  const actualizado = await clienteApi.put<LugarPractica>(
     RUTAS_API.LUGARES_PRACTICA.POR_ID(id),
-    datos
+    construirPayloadLugarPractica(datos)
   );
+  return normalizarLugarPracticaRespuesta(actualizado);
 }
 
 /**

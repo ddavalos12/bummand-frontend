@@ -96,6 +96,18 @@ export interface HorasMesHistorico {
   estado: "cumplido" | "en_progreso" | "en_riesgo";
 }
 
+export interface SedePracticaOpcion {
+  id: number;
+  nombre: string;
+  radio_tolerancia_m?: number;
+  direccion?: string | null;
+}
+
+export interface IglesiaCatalogoOpcion {
+  id: number;
+  nombre: string;
+}
+
 export interface BecarioVista {
   id: number;
   nombre: string;
@@ -114,7 +126,9 @@ export interface BecarioVista {
   direccion: string;
   ciudad: string;
   iglesia: string;
+  iglesia_id?: number | null;
   lugar_practica: string;
+  lugar_practica_id?: number | null;
   supervisor_id?: number | null;
   tutor_nombre: string;
   tutor_correo: string;
@@ -278,6 +292,100 @@ export function esBecarioDeSupervisor(becario: BecarioVista, usuarioActual: any)
 
 const BECARIOS_INICIALES: BecarioVista[] = [];
 
+function normalizarTextoComparacion(valor: string | null | undefined): string {
+  return String(valor || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function resolverSedePractica(
+  criterio_id: number | null | undefined,
+  criterio_nombre: string | null | undefined,
+  catalogo: SedePracticaOpcion[]
+): SedePracticaOpcion | null {
+  if (!Array.isArray(catalogo) || catalogo.length === 0) return null;
+
+  const id_num = Number(criterio_id);
+  if (Number.isFinite(id_num) && id_num > 0) {
+    const por_id = catalogo.find((s) => s.id === id_num);
+    if (por_id) return por_id;
+  }
+
+  const nombre_norm = normalizarTextoComparacion(criterio_nombre);
+  if (nombre_norm) {
+    const por_nombre_exacto = catalogo.find(
+      (s) => normalizarTextoComparacion(s.nombre) === nombre_norm
+    );
+    if (por_nombre_exacto) return por_nombre_exacto;
+
+    const por_nombre_parcial = catalogo.find((s) => {
+      const s_norm = normalizarTextoComparacion(s.nombre);
+      return s_norm.includes(nombre_norm) || nombre_norm.includes(s_norm);
+    });
+    if (por_nombre_parcial) return por_nombre_parcial;
+  }
+
+  return null;
+}
+
+function esAgenciaNueva(sede: SedePracticaOpcion | null | undefined): boolean {
+  if (!sede) return false;
+  if (sede.id >= 4) return true;
+  const nombre_norm = normalizarTextoComparacion(sede.nombre);
+  return (
+    !nombre_norm.includes("oficina central") &&
+    !nombre_norm.includes("agencias rotativas") &&
+    !nombre_norm.includes("agencia rotativa")
+  );
+}
+
+function resolverIglesiaIdPorNombre(
+  nombre_iglesia: string | null | undefined,
+  iglesia_id_previo: number | null | undefined,
+  nombre_iglesia_previo: string | null | undefined,
+  catalogo_iglesias: IglesiaCatalogoOpcion[]
+): number | undefined {
+  const nombre_norm = normalizarTextoComparacion(nombre_iglesia);
+  if (nombre_norm && catalogo_iglesias.length > 0) {
+    const exacta = catalogo_iglesias.find(
+      (ig) => normalizarTextoComparacion(ig.nombre) === nombre_norm
+    );
+    if (exacta) return exacta.id;
+  }
+  if (
+    iglesia_id_previo &&
+    Number(iglesia_id_previo) > 0 &&
+    nombre_norm === normalizarTextoComparacion(nombre_iglesia_previo)
+  ) {
+    return Number(iglesia_id_previo);
+  }
+  return undefined;
+}
+
+function extraerMensajeErrorApi(error: unknown, respaldo: string): string {
+  if (!error) return respaldo;
+  if (typeof error === "string" && error.trim()) return error.trim();
+  const err = error as any;
+  if (typeof err?.datos?.mensaje === "string" && err.datos.mensaje.trim()) {
+    return err.datos.mensaje.trim();
+  }
+  if (Array.isArray(err?.datos?.message) && err.datos.message.length > 0) {
+    return err.datos.message.join(", ");
+  }
+  if (typeof err?.datos?.message === "string" && err.datos.message.trim()) {
+    return err.datos.message.trim();
+  }
+  if (typeof err?.mensaje === "string" && err.mensaje.trim()) {
+    return err.mensaje.trim();
+  }
+  if (typeof err?.message === "string" && err.message.trim()) {
+    return err.message.trim();
+  }
+  return respaldo;
+}
+
 function normalizarBecario(remoto: any): BecarioVista {
   if (!remoto || typeof remoto !== "object") {
     return {
@@ -297,7 +405,9 @@ function normalizarBecario(remoto: any): BecarioVista {
       direccion: "",
       ciudad: "El Alto",
       iglesia: "",
+      iglesia_id: null,
       lugar_practica: "Oficina Central Diaconía IFD - El Alto",
+      lugar_practica_id: null,
       supervisor_id: null,
       tutor_nombre: "",
       tutor_correo: "",
@@ -325,10 +435,26 @@ function normalizarBecario(remoto: any): BecarioVista {
       ? remoto.iglesia
       : remoto.iglesia?.nombre || "Iglesia Institucional";
 
+  const iglesia_id =
+    remoto.iglesia_id != null && Number(remoto.iglesia_id) > 0
+      ? Number(remoto.iglesia_id)
+      : remoto.iglesia && typeof remoto.iglesia === "object" && Number(remoto.iglesia.id) > 0
+      ? Number(remoto.iglesia.id)
+      : null;
+
   const lugar_practica =
     typeof remoto.lugar_practica === "string"
       ? remoto.lugar_practica
       : remoto.lugar_practica?.nombre || "Oficina Central Diaconía IFD - El Alto";
+
+  const lugar_practica_id =
+    remoto.lugar_practica_id != null && Number(remoto.lugar_practica_id) > 0
+      ? Number(remoto.lugar_practica_id)
+      : remoto.lugar_practica &&
+        typeof remoto.lugar_practica === "object" &&
+        Number(remoto.lugar_practica.id) > 0
+      ? Number(remoto.lugar_practica.id)
+      : null;
 
   const tutor_nombre =
     remoto.tutor_nombre ||
@@ -386,7 +512,9 @@ function normalizarBecario(remoto: any): BecarioVista {
     direccion: remoto.direccion || "Zona Central",
     ciudad: remoto.ciudad || "El Alto",
     iglesia,
+    iglesia_id,
     lugar_practica,
+    lugar_practica_id,
     supervisor_id,
     tutor_nombre,
     tutor_correo,
@@ -467,7 +595,8 @@ export function GestionBecarios() {
   const es_supervisor = esMentorAutenticado(usuario);
 
   const [lista_becarios, set_lista_becarios] = useState<BecarioVista[]>([]);
-  const [sedes_bd, set_sedes_bd] = useState<string[]>([]);
+  const [sedes_bd, set_sedes_bd] = useState<SedePracticaOpcion[]>([]);
+  const [iglesias_bd, set_iglesias_bd] = useState<IglesiaCatalogoOpcion[]>([]);
   const [busqueda, set_busqueda] = useState("");
   const [modal_abierto, set_modal_abierto] = useState(false);
 
@@ -512,18 +641,55 @@ export function GestionBecarios() {
   }, [becario_horas_modal, modal_horas_mes_seleccionado]);
 
   useEffect(() => {
+    let montado = true;
     clienteApi
       .get<any[]>("/api/lugares-practica")
       .then((res) => {
-        if (Array.isArray(res) && res.length > 0) {
-          const nombres = res.map((l) => l.nombre).filter(Boolean);
-          if (nombres.length > 0) {
-            set_sedes_bd(nombres);
-            set_nuevo_lugar(nombres[0]);
-          }
+        if (!montado || !Array.isArray(res) || res.length === 0) return;
+        const sedes_tipadas: SedePracticaOpcion[] = res
+          .map((l) => {
+            const id_num = Number(l?.id);
+            const nombre_limpio = String(l?.nombre || "").trim();
+            const radio = Number(l?.radio_tolerancia_m ?? l?.radioToleranciaM ?? 0);
+            return {
+              id: id_num,
+              nombre: nombre_limpio,
+              radio_tolerancia_m: Number.isFinite(radio) && radio > 0 ? radio : undefined,
+              direccion: l?.direccion ?? null,
+            };
+          })
+          .filter((s) => Number.isFinite(s.id) && s.id > 0 && s.nombre.length > 0);
+
+        if (sedes_tipadas.length > 0) {
+          set_sedes_bd(sedes_tipadas);
+          set_nuevo_lugar_id((prev) => prev ?? sedes_tipadas[0].id);
+          set_nuevo_lugar((prev) =>
+            prev && prev !== SEDE_INSTITUCIONAL_POR_DEFECTO ? prev : sedes_tipadas[0].nombre
+          );
+          set_sede_masiva_id((prev) => prev ?? sedes_tipadas[0].id);
         }
       })
       .catch(() => {});
+
+    clienteApi
+      .get<any[]>("/api/iglesias")
+      .then((res) => {
+        if (!montado || !Array.isArray(res)) return;
+        const iglesias_tipadas: IglesiaCatalogoOpcion[] = res
+          .map((ig) => ({
+            id: Number(ig?.id),
+            nombre: String(ig?.nombre || "").trim(),
+          }))
+          .filter((ig) => Number.isFinite(ig.id) && ig.id > 0 && ig.nombre.length > 0);
+        if (iglesias_tipadas.length > 0) {
+          set_iglesias_bd(iglesias_tipadas);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      montado = false;
+    };
   }, []);
 
   const { datos: becarios_remotos, invalidar } = useConsulta<BecarioVista[]>(
@@ -571,6 +737,7 @@ export function GestionBecarios() {
   const [nueva_universidad, set_nueva_universidad] = useState("UMSA");
   const [nueva_iglesia, set_nueva_iglesia] = useState("");
   const [nuevo_lugar, set_nuevo_lugar] = useState(SEDE_INSTITUCIONAL_POR_DEFECTO);
+  const [nuevo_lugar_id, set_nuevo_lugar_id] = useState<number | null>(null);
   const [nuevo_estado, set_nuevo_estado] = useState<"pendiente_validacion" | "activo">("pendiente_validacion");
   const [nuevo_documento_nombre, set_nuevo_documento_nombre] = useState("");
   const [nuevo_documento_url, set_nuevo_documento_url] = useState("");
@@ -604,8 +771,21 @@ export function GestionBecarios() {
   const [edit_direccion, set_edit_direccion] = useState("");
   const [edit_ciudad, set_edit_ciudad] = useState("La Paz");
   const [edit_iglesia, set_edit_iglesia] = useState("");
+  const [edit_iglesia_id, set_edit_iglesia_id] = useState<number | null>(null);
   const [edit_sede, set_edit_sede] = useState(SEDE_INSTITUCIONAL_POR_DEFECTO);
+  const [edit_sede_id, set_edit_sede_id] = useState<number | null>(null);
+  const [error_edicion_modal, set_error_edicion_modal] = useState<string | null>(null);
   const [edit_supervisor, set_edit_supervisor] = useState("");
+
+  // Estados para asignación rápida y masiva de sedes (Pestaña Asignación & Sedes)
+  const [becarios_seleccionados_sede, set_becarios_seleccionados_sede] = useState<number[]>([]);
+  const [sede_masiva_id, set_sede_masiva_id] = useState<number | null>(null);
+  const [guardando_sede_masiva, set_guardando_sede_masiva] = useState(false);
+  const [modal_cambiar_sede_abierto, set_modal_cambiar_sede_abierto] = useState(false);
+  const [becario_cambio_sede, set_becario_cambio_sede] = useState<BecarioVista | null>(null);
+  const [sede_individual_id, set_sede_individual_id] = useState<number | null>(null);
+  const [guardando_sede_individual, set_guardando_sede_individual] = useState(false);
+  const [error_cambio_sede, set_error_cambio_sede] = useState<string | null>(null);
   const [edit_supervisor_id, set_edit_supervisor_id] = useState<number>(0);
   const [filtro_supervisor_edicion, set_filtro_supervisor_edicion] = useState("");
   const [edit_estado, set_edit_estado] = useState<"activo" | "pendiente_validacion">("activo");
@@ -977,13 +1157,59 @@ export function GestionBecarios() {
     const ci = String(b.ci || "");
     const carrera = (b.carrera || "").toLowerCase();
     const universidad = (b.universidad || "").toLowerCase();
+    const sede = (
+      typeof b.lugar_practica === "string"
+        ? b.lugar_practica
+        : (b.lugar_practica as any)?.nombre || ""
+    ).toLowerCase();
+    const tutor = (b.tutor_nombre || "").toLowerCase();
+    const iglesia = (
+      typeof b.iglesia === "string" ? b.iglesia : (b.iglesia as any)?.nombre || ""
+    ).toLowerCase();
     return (
       nombre.includes(busqueda_limpia) ||
       ci.includes(busqueda_limpia) ||
       carrera.includes(busqueda_limpia) ||
-      universidad.includes(busqueda_limpia)
+      universidad.includes(busqueda_limpia) ||
+      sede.includes(busqueda_limpia) ||
+      tutor.includes(busqueda_limpia) ||
+      iglesia.includes(busqueda_limpia)
     );
   });
+
+  useEffect(() => {
+    if (!modal_editar_abierto || !becario_a_editar || sedes_bd.length === 0) return;
+    if (edit_sede_id != null && edit_sede_id > 0) return;
+    const resuelta = resolverSedePractica(
+      becario_a_editar.lugar_practica_id,
+      edit_sede || becario_a_editar.lugar_practica,
+      sedes_bd
+    );
+    if (resuelta) {
+      set_edit_sede_id(resuelta.id);
+      set_edit_sede(resuelta.nombre);
+    }
+  }, [modal_editar_abierto, becario_a_editar, edit_sede_id, edit_sede, sedes_bd]);
+
+  const sede_seleccionada_edicion = useMemo(
+    () => resolverSedePractica(edit_sede_id, edit_sede, sedes_bd),
+    [edit_sede_id, edit_sede, sedes_bd]
+  );
+
+  const sede_seleccionada_creacion = useMemo(
+    () => resolverSedePractica(nuevo_lugar_id, nuevo_lugar, sedes_bd),
+    [nuevo_lugar_id, nuevo_lugar, sedes_bd]
+  );
+
+  const sede_seleccionada_masiva = useMemo(
+    () => resolverSedePractica(sede_masiva_id, null, sedes_bd),
+    [sede_masiva_id, sedes_bd]
+  );
+
+  const sede_seleccionada_individual = useMemo(
+    () => resolverSedePractica(sede_individual_id, null, sedes_bd),
+    [sede_individual_id, sedes_bd]
+  );
 
   const manejarGuardarBecario = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -996,6 +1222,19 @@ export function GestionBecarios() {
       return;
     }
 
+    const sede_resuelta = resolverSedePractica(nuevo_lugar_id, nuevo_lugar, sedes_bd);
+    if (sedes_bd.length > 0 && !sede_resuelta) {
+      toast.error("Debe seleccionar una sede de prácticas válida del catálogo.");
+      return;
+    }
+
+    const iglesia_id_resuelta = resolverIglesiaIdPorNombre(
+      nueva_iglesia,
+      null,
+      "",
+      iglesias_bd
+    );
+
     try {
       set_guardando_becario(true);
 
@@ -1003,62 +1242,41 @@ export function GestionBecarios() {
         ? `${nuevo_ci.trim()}-${nuevo_complemento.trim().toUpperCase()}`
         : nuevo_ci.trim();
 
-      const payload = {
+      const payload: Record<string, unknown> = {
         ci: ci_limpio,
         lugar_expedicion: nuevo_expedicion,
         nombre: nuevo_nombre.trim(),
         carrera: nueva_carrera.trim() || "Ingeniería de Sistemas",
         universidad: nueva_universidad,
         fecha_ingreso: new Date().toISOString().split("T")[0],
-        url_carnet: nuevo_carnet_url || undefined,
-        url_kardex: nuevo_kardex_url || undefined,
+        ...(sede_resuelta ? { lugar_practica_id: sede_resuelta.id } : {}),
+        ...(iglesia_id_resuelta ? { iglesia_id: iglesia_id_resuelta } : {}),
+        ...(nuevo_carnet_url ? { url_carnet: nuevo_carnet_url } : {}),
+        ...(nuevo_kardex_url ? { url_kardex: nuevo_kardex_url } : {}),
       };
 
-      let creado_remoto: any = null;
-      try {
-        creado_remoto = await clienteApi.post<any>("/api/becarios", payload);
-      } catch (error_api: any) {
-        console.warn("Fallo al persistir en backend, usando modo de respaldo local:", error_api);
-      }
+      const creado_remoto = await clienteApi.post<any>("/api/becarios", payload);
 
-      const nuevo: BecarioVista = normalizarBecario(creado_remoto || {
-        ...payload,
-        id: lista_becarios.length + 1,
-        expedicion: nuevo_expedicion,
-        complemento: nuevo_complemento.trim() || undefined,
-        estado_civil: "Soltero(a)",
-        sexo: "M",
-        ceti: 1,
-        celular: "70000000",
-        correo: `${nuevo_nombre.toLowerCase().replace(/\s+/g, "")}@gmail.com`,
-        fecha_nacimiento: "01/01/2000",
-        edad: 24,
-        direccion: "Zona Central",
-        ciudad: "La Paz",
-        iglesia: nueva_iglesia,
-        lugar_practica: nuevo_lugar,
-        tutor_nombre: "",
-        tutor_correo: "",
-        estado: nuevo_estado,
-        horas_mes_actual: 0,
-        horas_meta_mes: 36.0,
-        url_carnet: nuevo_carnet_url || undefined,
-        nombre_archivo_carnet: nuevo_carnet_nombre || undefined,
-        url_kardex: nuevo_kardex_url || undefined,
-        nombre_archivo_kardex: nuevo_kardex_nombre || undefined,
-        fecha_subida_documentos: new Date().toISOString().split("T")[0],
-        historial_horas_mes: [],
-        tiene_usuario: false,
-        usuario_id: null,
-      });
+      const nuevo_normalizado = normalizarBecario(creado_remoto);
+      const nuevo: BecarioVista = {
+        ...nuevo_normalizado,
+        lugar_practica_id: sede_resuelta?.id ?? nuevo_normalizado.lugar_practica_id ?? null,
+        lugar_practica: sede_resuelta?.nombre || nuevo_normalizado.lugar_practica,
+        iglesia: nueva_iglesia.trim() || nuevo_normalizado.iglesia,
+        iglesia_id: iglesia_id_resuelta ?? nuevo_normalizado.iglesia_id ?? null,
+        nombre_archivo_carnet: nuevo_carnet_nombre || nuevo_normalizado.nombre_archivo_carnet,
+        nombre_archivo_kardex: nuevo_kardex_nombre || nuevo_normalizado.nombre_archivo_kardex,
+      };
 
-      set_lista_becarios([nuevo, ...lista_becarios]);
+      set_lista_becarios((prev) => [nuevo, ...prev]);
       set_nuevo_nombre("");
       set_nuevo_ci("");
       set_nuevo_complemento("");
       set_nuevo_expedicion("LP");
       set_nueva_carrera("");
       set_nueva_iglesia("");
+      set_nuevo_lugar_id(sedes_bd[0]?.id ?? null);
+      set_nuevo_lugar(sedes_bd[0]?.nombre ?? SEDE_INSTITUCIONAL_POR_DEFECTO);
       set_nuevo_carnet_nombre("");
       set_nuevo_carnet_url("");
       set_nuevo_carnet_tamano("");
@@ -1067,12 +1285,18 @@ export function GestionBecarios() {
       set_nuevo_kardex_tamano("");
       set_modal_abierto(false);
 
-      toast.success(`Becario ${nuevo.nombre} pre-registrado exitosamente en nómina.`, {
-        description: `El C.I. ${nuevo.ci} ${nuevo.expedicion} ha sido habilitado para el becario.`,
+      toast.success(`Becario ${nuevo.nombre} registrado exitosamente en nómina.`, {
+        description: `C.I. ${nuevo.ci} ${nuevo.expedicion} · Sede: ${nuevo.lugar_practica}.`,
       });
       await invalidar();
     } catch (err: any) {
-      toast.error(`Error al registrar becario: ${err?.message || "Ocurrió un error inesperado"}`);
+      const mensaje_error = extraerMensajeErrorApi(
+        err,
+        "No se pudo registrar el becario en el servidor."
+      );
+      toast.error("Error al registrar becario", {
+        description: mensaje_error,
+      });
     } finally {
       set_guardando_becario(false);
     }
@@ -1084,6 +1308,7 @@ export function GestionBecarios() {
       return;
     }
     set_becario_a_editar(becario);
+    set_error_edicion_modal(null);
     set_edit_nombre(becario.nombre || "");
 
     const partes_ci = (becario.ci || "").split("-");
@@ -1103,8 +1328,30 @@ export function GestionBecarios() {
     set_edit_fecha_nacimiento(becario.fecha_nacimiento || "2003-01-01");
     set_edit_direccion(becario.direccion || "");
     set_edit_ciudad(becario.ciudad || "La Paz");
-    set_edit_iglesia(typeof becario.iglesia === "string" ? becario.iglesia : (becario.iglesia as any)?.nombre || "");
-    set_edit_sede(typeof becario.lugar_practica === "string" ? becario.lugar_practica : (becario.lugar_practica as any)?.nombre || SEDE_INSTITUCIONAL_POR_DEFECTO);
+
+    const nombre_iglesia_actual =
+      typeof becario.iglesia === "string"
+        ? becario.iglesia
+        : (becario.iglesia as any)?.nombre || "";
+    set_edit_iglesia(nombre_iglesia_actual);
+    set_edit_iglesia_id(
+      becario.iglesia_id ??
+        resolverIglesiaIdPorNombre(nombre_iglesia_actual, null, "", iglesias_bd) ??
+        null
+    );
+
+    const nombre_sede_actual =
+      typeof becario.lugar_practica === "string"
+        ? becario.lugar_practica
+        : (becario.lugar_practica as any)?.nombre || SEDE_INSTITUCIONAL_POR_DEFECTO;
+    const sede_resuelta = resolverSedePractica(
+      becario.lugar_practica_id,
+      nombre_sede_actual,
+      sedes_bd
+    );
+    set_edit_sede_id(sede_resuelta?.id ?? becario.lugar_practica_id ?? null);
+    set_edit_sede(sede_resuelta?.nombre || nombre_sede_actual);
+
     const sup_inicial = resolverSupervisor(
       becario.supervisor_id || becario.tutor_nombre || becario.tutor_correo,
       lista_supervisores
@@ -1137,6 +1384,18 @@ export function GestionBecarios() {
       return;
     }
 
+    const sede_resuelta = resolverSedePractica(edit_sede_id, edit_sede, sedes_bd);
+    const lugar_practica_id_final =
+      sede_resuelta?.id ?? (edit_sede_id && edit_sede_id > 0 ? edit_sede_id : undefined);
+
+    if (sedes_bd.length > 0 && !lugar_practica_id_final) {
+      const msg = "Debe seleccionar una sede de prácticas válida del catálogo institucional.";
+      set_error_edicion_modal(msg);
+      toast.error(msg);
+      return;
+    }
+
+    set_error_edicion_modal(null);
     set_guardando_edicion(true);
     try {
       const ci_formateado = edit_complemento.trim()
@@ -1147,66 +1406,64 @@ export function GestionBecarios() {
         lista_supervisores.find((s) => s.id === edit_supervisor_id) ||
         resolverSupervisor(edit_supervisor, lista_supervisores);
 
-      // Intentar actualizar vía API remota
-      try {
-        await clienteApi.put(`/api/becarios/${becario_a_editar.id}`, {
-          nombre: edit_nombre.trim(),
-          ci: ci_formateado,
-          lugar_expedicion: edit_expedicion,
-          carrera: edit_carrera.trim(),
-          universidad: edit_universidad,
-          institucion: "Fundación Diaconía FRIF-IFD",
-          celular: edit_celular.trim(),
-          estado_civil: edit_estado_civil,
-          sexo: edit_sexo,
-          fecha_nacimiento: edit_fecha_nacimiento,
-          direccion: edit_direccion.trim(),
-          ciudad: edit_ciudad.trim(),
-          ceti: edit_ceti,
-          supervisor_id: supervisor_encontrado.id,
-          url_carnet: edit_carnet_url || becario_a_editar.url_carnet || undefined,
-          url_kardex: edit_kardex_url || becario_a_editar.url_kardex || undefined,
-        });
-      } catch (err_api) {
-        console.warn("Actualización remota en backend falló o sin conexión, aplicando optimista local:", err_api);
-      }
+      const iglesia_id_final = resolverIglesiaIdPorNombre(
+        edit_iglesia,
+        edit_iglesia_id ?? becario_a_editar.iglesia_id,
+        becario_a_editar.iglesia,
+        iglesias_bd
+      );
 
-      // Persistir asignación explícita de supervisor en backend PostgreSQL
-      try {
-        await clienteApi.put(`/api/becarios/${becario_a_editar.id}/asignar-supervisor`, {
-          supervisor_id: supervisor_encontrado.id,
-        });
-      } catch (err_sup) {
-        console.warn("Asignación de supervisor remota falló, aplicando optimista:", err_sup);
-      }
-
-      // Actualizar registro en lista local
-      const becario_actualizado: BecarioVista = {
-        ...becario_a_editar,
+      const payload_actualizacion: Record<string, unknown> = {
         nombre: edit_nombre.trim(),
         ci: ci_formateado,
-        expedicion: edit_expedicion,
-        complemento: edit_complemento.trim() || undefined,
+        lugar_expedicion: edit_expedicion,
         carrera: edit_carrera.trim(),
         universidad: edit_universidad,
-        correo: edit_correo.trim() || becario_a_editar.correo,
+        institucion: "Fundación Diaconía FRIF-IFD",
         celular: edit_celular.trim(),
-        sexo: edit_sexo,
         estado_civil: edit_estado_civil,
+        sexo: edit_sexo,
         fecha_nacimiento: edit_fecha_nacimiento,
         direccion: edit_direccion.trim(),
         ciudad: edit_ciudad.trim(),
-        iglesia: edit_iglesia.trim() || becario_a_editar.iglesia,
-        lugar_practica: edit_sede,
-        supervisor_id: supervisor_encontrado.id,
-        tutor_nombre: supervisor_encontrado.nombre,
-        tutor_correo: supervisor_encontrado.correo,
+        ceti: Number(edit_ceti) || 1,
+        ...(lugar_practica_id_final ? { lugar_practica_id: lugar_practica_id_final } : {}),
+        ...(iglesia_id_final ? { iglesia_id: iglesia_id_final } : {}),
+        ...(supervisor_encontrado?.id > 0 ? { supervisor_id: supervisor_encontrado.id } : {}),
+        ...(edit_carnet_url || becario_a_editar.url_carnet
+          ? { url_carnet: edit_carnet_url || becario_a_editar.url_carnet }
+          : {}),
+        ...(edit_kardex_url || becario_a_editar.url_kardex
+          ? { url_kardex: edit_kardex_url || becario_a_editar.url_kardex }
+          : {}),
+      };
+
+      const respuesta_remota = await clienteApi.put<any>(
+        `/api/becarios/${becario_a_editar.id}`,
+        payload_actualizacion
+      );
+
+      const normalizado_servidor = normalizarBecario(respuesta_remota);
+      const id_sede_confirmada =
+        normalizado_servidor.lugar_practica_id ?? lugar_practica_id_final ?? null;
+      const sede_confirmada =
+        resolverSedePractica(id_sede_confirmada, edit_sede, sedes_bd) ?? sede_resuelta;
+
+      const becario_actualizado: BecarioVista = {
+        ...becario_a_editar,
+        ...normalizado_servidor,
+        correo: edit_correo.trim() || normalizado_servidor.correo || becario_a_editar.correo,
+        iglesia: edit_iglesia.trim() || normalizado_servidor.iglesia || becario_a_editar.iglesia,
+        iglesia_id: iglesia_id_final ?? normalizado_servidor.iglesia_id ?? becario_a_editar.iglesia_id ?? null,
+        lugar_practica_id: id_sede_confirmada,
+        lugar_practica: sede_confirmada?.nombre || normalizado_servidor.lugar_practica || edit_sede,
+        supervisor_id: supervisor_encontrado?.id ?? normalizado_servidor.supervisor_id ?? becario_a_editar.supervisor_id,
+        tutor_nombre: supervisor_encontrado?.nombre || normalizado_servidor.tutor_nombre || becario_a_editar.tutor_nombre,
+        tutor_correo: supervisor_encontrado?.correo || normalizado_servidor.tutor_correo || becario_a_editar.tutor_correo,
         estado: edit_estado,
-        ceti: edit_ceti,
+        horas_mes_actual: becario_a_editar.horas_mes_actual,
         horas_meta_mes: edit_horas_meta_mes,
-        url_carnet: edit_carnet_url || becario_a_editar.url_carnet,
         nombre_archivo_carnet: edit_carnet_nombre || becario_a_editar.nombre_archivo_carnet,
-        url_kardex: edit_kardex_url || becario_a_editar.url_kardex,
         nombre_archivo_kardex: edit_kardex_nombre || becario_a_editar.nombre_archivo_kardex,
       };
 
@@ -1218,18 +1475,185 @@ export function GestionBecarios() {
         set_becario_ficha_modal(becario_actualizado);
       }
 
-      toast.success("Expediente actualizado exitosamente", {
-        description: `Los datos de ${edit_nombre.trim()} han sido actualizados y estandarizados.`,
+      await invalidar();
+
+      toast.success("Expediente actualizado en base de datos", {
+        description: `${becario_actualizado.nombre} · Sede asignada: ${becario_actualizado.lugar_practica}.`,
       });
       set_modal_editar_abierto(false);
       set_becario_a_editar(null);
-      await invalidar();
-    } catch {
-      toast.error("Error al actualizar becario", {
-        description: "No se pudieron guardar los cambios en el expediente.",
+      set_error_edicion_modal(null);
+    } catch (err: any) {
+      const mensaje_error = extraerMensajeErrorApi(
+        err,
+        "No se pudieron guardar los cambios en el servidor. Verifique la conexión o los datos ingresados."
+      );
+      set_error_edicion_modal(mensaje_error);
+      toast.error("No se pudo guardar la edición del becario", {
+        description: mensaje_error,
       });
     } finally {
       set_guardando_edicion(false);
+    }
+  };
+
+  const abrirModalCambiarSedeBecario = (becario: BecarioVista) => {
+    if (!es_admin) {
+      toast.error("Acción restringida: Solo el Administrador puede cambiar sedes de práctica.");
+      return;
+    }
+    const sede_actual = resolverSedePractica(
+      becario.lugar_practica_id,
+      becario.lugar_practica,
+      sedes_bd
+    );
+    set_becario_cambio_sede(becario);
+    set_sede_individual_id(sede_actual?.id ?? becario.lugar_practica_id ?? sedes_bd[0]?.id ?? null);
+    set_error_cambio_sede(null);
+    set_modal_cambiar_sede_abierto(true);
+  };
+
+  const guardarCambioSedeIndividual = async () => {
+    if (!becario_cambio_sede || !es_admin) return;
+    const sede_objetivo = resolverSedePractica(sede_individual_id, null, sedes_bd);
+    if (!sede_objetivo) {
+      const msg = "Debe seleccionar una sede de prácticas válida.";
+      set_error_cambio_sede(msg);
+      toast.error(msg);
+      return;
+    }
+
+    set_error_cambio_sede(null);
+    set_guardando_sede_individual(true);
+    try {
+      await clienteApi.put(`/api/becarios/${becario_cambio_sede.id}`, {
+        lugar_practica_id: sede_objetivo.id,
+      });
+
+      set_lista_becarios((prev) =>
+        prev.map((b) =>
+          b.id === becario_cambio_sede.id
+            ? {
+                ...b,
+                lugar_practica_id: sede_objetivo.id,
+                lugar_practica: sede_objetivo.nombre,
+              }
+            : b
+        )
+      );
+
+      await invalidar();
+
+      toast.success("Sede de prácticas actualizada", {
+        description: `${becario_cambio_sede.nombre} fue asignado(a) a ${sede_objetivo.nombre}.`,
+      });
+      set_modal_cambiar_sede_abierto(false);
+      set_becario_cambio_sede(null);
+    } catch (err: any) {
+      const mensaje_error = extraerMensajeErrorApi(
+        err,
+        "No se pudo persistir el cambio de sede en el servidor."
+      );
+      set_error_cambio_sede(mensaje_error);
+      toast.error("Error al cambiar la sede", {
+        description: mensaje_error,
+      });
+    } finally {
+      set_guardando_sede_individual(false);
+    }
+  };
+
+  const alternarSeleccionBecarioSede = (becario_id: number) => {
+    set_becarios_seleccionados_sede((prev) =>
+      prev.includes(becario_id)
+        ? prev.filter((id) => id !== becario_id)
+        : [...prev, becario_id]
+    );
+  };
+
+  const alternarSeleccionTodosSede = () => {
+    const ids_visibles = becarios_filtrados.map((b) => b.id);
+    const todos_marcados =
+      ids_visibles.length > 0 &&
+      ids_visibles.every((id) => becarios_seleccionados_sede.includes(id));
+    if (todos_marcados) {
+      set_becarios_seleccionados_sede((prev) => prev.filter((id) => !ids_visibles.includes(id)));
+    } else {
+      set_becarios_seleccionados_sede((prev) => Array.from(new Set([...prev, ...ids_visibles])));
+    }
+  };
+
+  const ejecutarAsignacionMasivaSede = async () => {
+    if (!es_admin) {
+      toast.error("Acción restringida: Solo el Administrador puede reasignar sedes.");
+      return;
+    }
+    if (becarios_seleccionados_sede.length === 0) {
+      toast.error("Seleccione al menos un becario en la tabla para asignar sede.");
+      return;
+    }
+    const sede_objetivo = resolverSedePractica(sede_masiva_id, null, sedes_bd);
+    if (!sede_objetivo) {
+      toast.error("Seleccione una sede destino válida del catálogo.");
+      return;
+    }
+
+    set_guardando_sede_masiva(true);
+    const ids_exitosos: number[] = [];
+    const errores: string[] = [];
+
+    try {
+      for (const becario_id of becarios_seleccionados_sede) {
+        try {
+          await clienteApi.put(`/api/becarios/${becario_id}`, {
+            lugar_practica_id: sede_objetivo.id,
+          });
+          ids_exitosos.push(becario_id);
+        } catch (err: any) {
+          const bec = lista_becarios.find((b) => b.id === becario_id);
+          errores.push(
+            `${bec?.nombre || `ID #${becario_id}`}: ${extraerMensajeErrorApi(err, "Error de servidor")}`
+          );
+        }
+      }
+
+      if (ids_exitosos.length > 0) {
+        set_lista_becarios((prev) =>
+          prev.map((b) =>
+            ids_exitosos.includes(b.id)
+              ? {
+                  ...b,
+                  lugar_practica_id: sede_objetivo.id,
+                  lugar_practica: sede_objetivo.nombre,
+                }
+              : b
+          )
+        );
+        await invalidar();
+      }
+
+      if (errores.length === 0) {
+        set_becarios_seleccionados_sede([]);
+        toast.success(`Sede asignada a ${ids_exitosos.length} becario(s)`, {
+          description: `Sede persistida en base de datos: ${sede_objetivo.nombre}.`,
+        });
+      } else if (ids_exitosos.length > 0) {
+        set_becarios_seleccionados_sede((prev) =>
+          prev.filter((id) => !ids_exitosos.includes(id))
+        );
+        toast.error(
+          `Se actualizaron ${ids_exitosos.length}, pero fallaron ${errores.length} becario(s)`,
+          {
+            description: errores[0],
+          }
+        );
+      } else {
+        toast.error("No se pudo actualizar la sede en el servidor", {
+          description: errores[0] || "Verifique conexión y permisos.",
+        });
+      }
+    } finally {
+      set_guardando_sede_masiva(false);
     }
   };
 
@@ -2188,7 +2612,7 @@ export function GestionBecarios() {
                     Asignación de Sedes y Mentores Institucionales
                   </h4>
                   <p className="text-[11px] text-muted-foreground">
-                    Los 25 becarios oficiales cuentan con sede asignada y tutor institucional de Diaconía.
+                    {lista_para_rol.length} becario(s) en cohorte · {sedes_bd.length || sedes_unicas.length} sedes/agencias disponibles en catálogo.
                   </p>
                 </div>
               </div>
@@ -2208,21 +2632,140 @@ export function GestionBecarios() {
               )}
             </div>
 
+            {/* Barra de Reasignación Masiva / Rápida de Sede (Solo Administrador) */}
+            {es_admin && sedes_bd.length > 0 && (
+              <div className="p-3.5 bg-slate-50/90 border border-[#E5E7EB] rounded-2xl space-y-2.5 shadow-2xs">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs text-[#035683]">
+                    <MapPin className="w-4 h-4 text-[#00ABBD] shrink-0" />
+                    <span className="font-bold">Reasignación Rápida a Sedes / Agencias:</span>
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "font-mono text-[10px] font-bold",
+                        becarios_seleccionados_sede.length > 0
+                          ? "bg-[#035683] text-white border-[#035683]"
+                          : "bg-white text-slate-500 border-[#E5E7EB]"
+                      )}
+                    >
+                      {becarios_seleccionados_sede.length} seleccionado(s)
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <div className="w-full sm:w-[300px]">
+                      <Select
+                        value={sede_masiva_id ? String(sede_masiva_id) : ""}
+                        onValueChange={(val) => val && set_sede_masiva_id(Number(val))}
+                      >
+                        <SelectTrigger className="h-9 border-[#E5E7EB] bg-white text-xs">
+                          <SelectValue placeholder="Seleccionar sede o agencia destino..." />
+                        </SelectTrigger>
+                        <SelectContent className="bg-white border-[#E5E7EB] max-h-64">
+                          {sedes_bd.map((sede) => (
+                            <SelectItem
+                              key={sede.id}
+                              value={String(sede.id)}
+                              etiqueta={sede.nombre}
+                            >
+                              <div className="flex items-center justify-between gap-2 w-full">
+                                <span className="truncate">{sede.nombre}</span>
+                                {sede.radio_tolerancia_m && (
+                                  <span className="font-mono text-[10px] text-[#00808E] shrink-0">
+                                    {sede.radio_tolerancia_m} m
+                                  </span>
+                                )}
+                              </div>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={
+                        guardando_sede_masiva ||
+                        becarios_seleccionados_sede.length === 0 ||
+                        !sede_masiva_id
+                      }
+                      onClick={ejecutarAsignacionMasivaSede}
+                      className="h-9 px-3.5 bg-[#035683] hover:bg-[#024366] text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      {guardando_sede_masiva ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Building2 className="w-3.5 h-3.5 text-[#00ABBD]" />
+                      )}
+                      <span>
+                        {guardando_sede_masiva
+                          ? "Persistiendo..."
+                          : `Asignar Sede (${becarios_seleccionados_sede.length})`}
+                      </span>
+                    </Button>
+
+                    {becarios_seleccionados_sede.length > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => set_becarios_seleccionados_sede([])}
+                        className="h-9 px-2.5 text-xs text-slate-600 hover:bg-slate-200/70 rounded-xl cursor-pointer"
+                      >
+                        Limpiar
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {sede_seleccionada_masiva && esAgenciaNueva(sede_seleccionada_masiva) && (
+                  <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200/80 text-[11px] text-[#035683] flex items-start gap-2">
+                    <Sparkles className="w-3.5 h-3.5 text-[#00ABBD] shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Agencia nueva seleccionada ({sede_seleccionada_masiva.nombre}):</strong>{" "}
+                      la geocerca configurada actualmente es de{" "}
+                      <strong className="font-mono">
+                        {sede_seleccionada_masiva.radio_tolerancia_m ?? 80} m
+                      </strong>
+                      . El cambio se guardará por ID real en base de datos y se sincronizará con la app móvil del becario. Si reporta deriva GPS interior, puede calibrar el radio entre 80 m y 150 m en el módulo <em>Sedes y Bloques</em>.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="border border-[#E5E7EB] rounded-2xl overflow-hidden bg-white shadow-2xs">
               <Table>
                 <TableHeader className="bg-slate-50/80 border-b border-[#E5E7EB]">
                   <TableRow>
-                    <TableHead className="w-[280px] font-bold text-[#035683]">Becario & Documento</TableHead>
+                    {es_admin && (
+                      <TableHead className="w-[42px] text-center">
+                        <input
+                          type="checkbox"
+                          aria-label="Seleccionar todos los becarios visibles"
+                          checked={
+                            becarios_filtrados.length > 0 &&
+                            becarios_filtrados.every((b) =>
+                              becarios_seleccionados_sede.includes(b.id)
+                            )
+                          }
+                          onChange={alternarSeleccionTodosSede}
+                          className="h-4 w-4 rounded border-slate-300 text-[#035683] cursor-pointer accent-[#035683]"
+                        />
+                      </TableHead>
+                    )}
+                    <TableHead className="w-[260px] font-bold text-[#035683]">Becario & Documento</TableHead>
                     <TableHead className="font-bold text-[#035683]">Sede de Prácticas</TableHead>
                     <TableHead className="font-bold text-[#035683]">Mentor Institucional</TableHead>
                     <TableHead className="font-bold text-[#035683]">Iglesia de Procedencia</TableHead>
-                    <TableHead className="w-[180px] font-bold text-[#035683] text-right">Acciones</TableHead>
+                    <TableHead className="w-[240px] font-bold text-[#035683] text-right">Acciones</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {becarios_filtrados.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center py-10 text-muted-foreground text-xs">
+                      <TableCell colSpan={es_admin ? 6 : 5} className="text-center py-10 text-muted-foreground text-xs">
                         <div className="flex flex-col items-center justify-center gap-2">
                           <Building2 className="w-8 h-8 text-slate-300" />
                           <p className="font-semibold text-slate-600">
@@ -2234,8 +2777,32 @@ export function GestionBecarios() {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    becarios_filtrados.map((b) => (
-                      <TableRow key={b.id} className="border-b border-[#E5E7EB]/40 hover:bg-[#00ABBD]/5 transition-colors">
+                    becarios_filtrados.map((b) => {
+                      const sede_fila = resolverSedePractica(
+                        b.lugar_practica_id,
+                        b.lugar_practica,
+                        sedes_bd
+                      );
+                      const esta_seleccionado = becarios_seleccionados_sede.includes(b.id);
+                      return (
+                      <TableRow
+                        key={b.id}
+                        className={cn(
+                          "border-b border-[#E5E7EB]/40 hover:bg-[#00ABBD]/5 transition-colors",
+                          esta_seleccionado && "bg-[#00ABBD]/10"
+                        )}
+                      >
+                        {es_admin && (
+                          <TableCell className="text-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`Seleccionar a ${b.nombre}`}
+                              checked={esta_seleccionado}
+                              onChange={() => alternarSeleccionBecarioSede(b.id)}
+                              className="h-4 w-4 rounded border-slate-300 text-[#035683] cursor-pointer accent-[#035683]"
+                            />
+                          </TableCell>
+                        )}
                         <TableCell className="font-medium text-[#1E293B]">
                           <div className="flex items-center gap-2.5">
                             <div className="w-8 h-8 rounded-full bg-[#035683]/10 text-[#035683] flex items-center justify-center font-bold text-xs shrink-0">
@@ -2254,9 +2821,20 @@ export function GestionBecarios() {
                         <TableCell>
                           <div className="flex items-center gap-1.5 text-xs text-[#035683] font-semibold">
                             <Building2 className="w-3.5 h-3.5 text-[#00ABBD] shrink-0" />
-                            <span className="truncate max-w-[210px]">
-                              {typeof b.lugar_practica === "string" ? b.lugar_practica : (b.lugar_practica as any)?.nombre || SEDE_INSTITUCIONAL_POR_DEFECTO}
+                            <span className="truncate max-w-[190px]" title={sede_fila?.nombre || b.lugar_practica}>
+                              {sede_fila?.nombre ||
+                                (typeof b.lugar_practica === "string"
+                                  ? b.lugar_practica
+                                  : (b.lugar_practica as any)?.nombre || SEDE_INSTITUCIONAL_POR_DEFECTO)}
                             </span>
+                            {sede_fila?.radio_tolerancia_m && (
+                              <Badge
+                                variant="outline"
+                                className="font-mono text-[10px] px-1.5 py-0 border-[#00ABBD]/30 text-[#00808E] bg-[#00ABBD]/5 shrink-0"
+                              >
+                                {sede_fila.radio_tolerancia_m} m
+                              </Badge>
+                            )}
                           </div>
                         </TableCell>
                         <TableCell>
@@ -2278,6 +2856,18 @@ export function GestionBecarios() {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1.5">
+                            {es_admin && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => abrirModalCambiarSedeBecario(b)}
+                                className="h-8 px-2.5 text-xs font-bold border-[#00ABBD] text-[#035683] bg-[#00ABBD]/10 hover:bg-[#00ABBD]/20 rounded-lg flex items-center gap-1 cursor-pointer"
+                                title="Cambiar sede o agencia de prácticas"
+                              >
+                                <MapPin className="w-3.5 h-3.5 text-[#00ABBD]" />
+                                <span>Sede</span>
+                              </Button>
+                            )}
                             {es_admin && (
                               <Button
                                 size="sm"
@@ -2326,7 +2916,8 @@ export function GestionBecarios() {
                           </div>
                         </TableCell>
                       </TableRow>
-                    ))
+                      );
+                    })
                   )}
                 </TableBody>
               </Table>
@@ -2609,23 +3200,48 @@ export function GestionBecarios() {
                     Sede / Lugar de Práctica Asignado
                   </Label>
                   <Select
-                    value={nuevo_lugar}
-                    onValueChange={(v) => v && set_nuevo_lugar(v)}
+                    value={nuevo_lugar_id ? String(nuevo_lugar_id) : ""}
+                    onValueChange={(v) => {
+                      if (!v) return;
+                      const id_num = Number(v);
+                      const encontrada = sedes_bd.find((s) => s.id === id_num);
+                      if (encontrada) {
+                        set_nuevo_lugar_id(encontrada.id);
+                        set_nuevo_lugar(encontrada.nombre);
+                      }
+                    }}
                   >
-                    <SelectTrigger className="h-10 border-[#E5E7EB]">
-                      <SelectValue placeholder="Seleccionar sede" />
+                    <SelectTrigger id="lugar_sel" className="h-10 border-[#E5E7EB]">
+                      <SelectValue placeholder="Seleccionar sede o agencia..." />
                     </SelectTrigger>
-                    <SelectContent>
-                      {(sedes_bd.length > 0
-                        ? sedes_bd
-                        : ["Oficina Central Diaconía IFD - El Alto"]
-                      ).map((nombre_sede) => (
-                        <SelectItem key={nombre_sede} value={nombre_sede}>
-                          {nombre_sede}
+                    <SelectContent className="bg-white border-[#E5E7EB] max-h-64">
+                      {sedes_bd.map((sede) => (
+                        <SelectItem
+                          key={sede.id}
+                          value={String(sede.id)}
+                          etiqueta={sede.nombre}
+                        >
+                          <div className="flex items-center justify-between gap-2 w-full">
+                            <span className="truncate">{sede.nombre}</span>
+                            {sede.radio_tolerancia_m && (
+                              <span className="font-mono text-[10px] text-[#00808E] shrink-0">
+                                {sede.radio_tolerancia_m} m
+                              </span>
+                            )}
+                          </div>
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  {sede_seleccionada_creacion && esAgenciaNueva(sede_seleccionada_creacion) && (
+                    <p className="text-[11px] text-[#035683] bg-sky-50 border border-sky-200/80 rounded-lg px-2.5 py-1.5 mt-1">
+                      Agencia nueva: geocerca actual de{" "}
+                      <strong className="font-mono">
+                        {sede_seleccionada_creacion.radio_tolerancia_m ?? 80} m
+                      </strong>
+                      . Se persistirá con ID real #{sede_seleccionada_creacion.id}.
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -3851,6 +4467,19 @@ export function GestionBecarios() {
             </DialogHeader>
 
             <DialogBody className="p-6 space-y-5 overflow-y-auto flex-1 min-h-0">
+              {error_edicion_modal && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs flex items-start gap-2.5"
+                >
+                  <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold">Error al guardar cambios en el servidor</p>
+                    <p>{error_edicion_modal}</p>
+                  </div>
+                </div>
+              )}
+
               {/* Sección 1: Identificación Oficial (SEGIP Bolivia) */}
               <div className="space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#035683] flex items-center gap-2">
@@ -4140,23 +4769,48 @@ export function GestionBecarios() {
                   <div className="space-y-1">
                     <Label className="text-xs font-semibold text-[#122029]">Sede de Prácticas</Label>
                     <Select
-                      value={edit_sede}
-                      onValueChange={(v) => v && set_edit_sede(v)}
+                      value={edit_sede_id ? String(edit_sede_id) : ""}
+                      onValueChange={(v) => {
+                        if (!v) return;
+                        const id_num = Number(v);
+                        const encontrada = sedes_bd.find((s) => s.id === id_num);
+                        if (encontrada) {
+                          set_edit_sede_id(encontrada.id);
+                          set_edit_sede(encontrada.nombre);
+                        }
+                      }}
                     >
                       <SelectTrigger className="h-10 border-[#E5E7EB] bg-white text-xs">
-                        <SelectValue placeholder="Sede asignada" />
+                        <SelectValue placeholder="Seleccionar sede o agencia..." />
                       </SelectTrigger>
-                      <SelectContent className="bg-white border-[#E5E7EB]">
-                        {(sedes_bd.length > 0
-                          ? sedes_bd
-                          : ["Oficina Central Diaconía IFD - El Alto"]
-                        ).map((nombre_sede) => (
-                          <SelectItem key={nombre_sede} value={nombre_sede}>
-                            {nombre_sede}
+                      <SelectContent className="bg-white border-[#E5E7EB] max-h-64">
+                        {sedes_bd.map((sede) => (
+                          <SelectItem
+                            key={sede.id}
+                            value={String(sede.id)}
+                            etiqueta={sede.nombre}
+                          >
+                            <div className="flex items-center justify-between gap-2 w-full">
+                              <span className="truncate">{sede.nombre}</span>
+                              {sede.radio_tolerancia_m && (
+                                <span className="font-mono text-[10px] text-[#00808E] shrink-0">
+                                  {sede.radio_tolerancia_m} m
+                                </span>
+                              )}
+                            </div>
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
+                    {sede_seleccionada_edicion && esAgenciaNueva(sede_seleccionada_edicion) && (
+                      <p className="text-[11px] text-[#035683] bg-sky-50 border border-sky-200/80 rounded-lg px-2.5 py-1.5 mt-1">
+                        Agencia nueva (#{sede_seleccionada_edicion.id}): radio geocerca{" "}
+                        <strong className="font-mono">
+                          {sede_seleccionada_edicion.radio_tolerancia_m ?? 80} m
+                        </strong>
+                        . Se guardará directamente en la base de datos.
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-1">
@@ -4398,6 +5052,137 @@ export function GestionBecarios() {
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 )}
                 <span>Guardar Cambios</span>
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Modal Exclusivo de Administrador: Cambiar Sede de Prácticas (Individual) */}
+      {es_admin && (
+        <Dialog
+          open={modal_cambiar_sede_abierto}
+          onOpenChange={(ab) => {
+            if (!ab) {
+              set_modal_cambiar_sede_abierto(false);
+              set_becario_cambio_sede(null);
+              set_error_cambio_sede(null);
+            }
+          }}
+        >
+          <DialogContent
+            showCloseButton={false}
+            className="sm:max-w-[480px] p-0 overflow-hidden bg-white rounded-2xl border-[#E5E7EB] shadow-2xl"
+          >
+            <DialogHeader className="p-6 pb-4 border-b border-[#E5E7EB] bg-[#F8F9FA]">
+              <DialogTitle className="text-base font-bold text-[#035683] flex items-center gap-2">
+                <MapPin className="w-5 h-5 text-[#00ABBD]" />
+                Cambiar Sede / Agencia de Prácticas
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                Actualiza la sede asignada en base de datos y sincroniza la geocerca del becario.
+              </DialogDescription>
+            </DialogHeader>
+
+            <DialogBody className="p-6 space-y-4">
+              {error_cambio_sede && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs flex items-start gap-2"
+                >
+                  <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{error_cambio_sede}</span>
+                </div>
+              )}
+
+              {becario_cambio_sede && (
+                <div className="p-3 bg-slate-50 border border-[#E5E7EB] rounded-xl text-xs space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Estudiante Becario
+                  </span>
+                  <p className="font-bold text-[#035683] text-sm">{becario_cambio_sede.nombre}</p>
+                  <p className="text-muted-foreground">
+                    CI: {becario_cambio_sede.ci} · Sede actual:{" "}
+                    <strong className="text-slate-700">{becario_cambio_sede.lugar_practica}</strong>
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <Label htmlFor="sel-sede-individual" className="text-xs font-semibold text-[#122029]">
+                  Nueva Sede / Agencia de Prácticas
+                </Label>
+                <Select
+                  value={sede_individual_id ? String(sede_individual_id) : ""}
+                  onValueChange={(val) => val && set_sede_individual_id(Number(val))}
+                >
+                  <SelectTrigger id="sel-sede-individual" className="h-10 border-[#E5E7EB] bg-white text-xs">
+                    <SelectValue placeholder="Seleccionar sede o agencia..." />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border-[#E5E7EB] max-h-64">
+                    {sedes_bd.map((sede) => (
+                      <SelectItem
+                        key={sede.id}
+                        value={String(sede.id)}
+                        etiqueta={sede.nombre}
+                      >
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <span className="truncate">{sede.nombre}</span>
+                          {sede.radio_tolerancia_m && (
+                            <span className="font-mono text-[10px] text-[#00808E] shrink-0">
+                              {sede.radio_tolerancia_m} m
+                            </span>
+                          )}
+                        </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {sede_seleccionada_individual && esAgenciaNueva(sede_seleccionada_individual) && (
+                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200/80 text-xs text-[#035683] flex items-start gap-2">
+                  <Sparkles className="w-4 h-4 text-[#00ABBD] shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold">Agencia nueva seleccionada</p>
+                    <p className="text-[11px]">
+                      {sede_seleccionada_individual.nombre} tiene un radio de tolerancia de{" "}
+                      <strong className="font-mono">
+                        {sede_seleccionada_individual.radio_tolerancia_m ?? 80} m
+                      </strong>
+                      . Recomendado para agencias urbanas: 80 m a 150 m (configurable en <em>Sedes y Bloques</em>).
+                    </p>
+                  </div>
+                </div>
+              )}
+            </DialogBody>
+
+            <DialogFooter className="p-4 px-6 border-t border-[#E5E7EB] bg-[#F8F9FA] flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={guardando_sede_individual}
+                onClick={() => {
+                  set_modal_cambiar_sede_abierto(false);
+                  set_becario_cambio_sede(null);
+                  set_error_cambio_sede(null);
+                }}
+                className="h-9 border-[#E5E7EB] rounded-xl text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                disabled={guardando_sede_individual || !sede_individual_id}
+                onClick={guardarCambioSedeIndividual}
+                className="h-9 bg-[#035683] hover:bg-[#024366] text-white font-bold rounded-xl text-xs shadow-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                {guardando_sede_individual ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>Guardar Sede</span>
               </Button>
             </DialogFooter>
           </DialogContent>
