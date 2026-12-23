@@ -1082,12 +1082,14 @@ export function generarPdfFormularioF03(
     margin: { left: 14, right: 14, bottom: 24 },
   });
 
-  // Declaración Jurada + Bloque Firma del Pastor y Sello de la Iglesia
-  let y_bloque = obtenerLastAutoTableY(doc, 160) + 6;
-  if (y_bloque > 218) {
-    doc.addPage();
-    y_bloque = 20;
-  }
+  // Declaración Jurada + Bloque Firma del Pastor y Sello de la Iglesia SIEMPRE en segunda hoja
+  doc.addPage();
+  agregarMembreteInstitucional(
+    doc,
+    "FORMULARIO F-03: DECLARACIÓN JURADA Y FIRMAS",
+    `Becario: ${sanitizarTextoPdf(datos_vivos?.becario_nombre || "Estudiante BUMAN-D")} · Expediente #${id_evaluacion}`
+  );
+  const y_bloque = 40;
 
   doc.setFillColor(...COLOR_GRIS_FONDO);
   doc.roundedRect(14, y_bloque, 182, 20, 2, 2, "F");
