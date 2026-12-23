@@ -30,6 +30,10 @@ import {
   Trash2,
   XCircle,
   Loader2,
+  UploadCloud,
+  RefreshCw,
+  FileUp,
+  X,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import {
@@ -117,6 +121,194 @@ interface BecarioSelectorItem {
   supervisor_id?: number | null;
   supervisor_nombre?: string | null;
   tutor_correo?: string | null;
+}
+
+interface EntregaBecarioTareaItem {
+  becario_id: number;
+  nombre_completo: string;
+  ci: string;
+  carrera: string;
+  entrega_id: number | null;
+  estado: "pendiente" | "entregado" | "revisado" | "observado";
+  archivo_url: string | null;
+  archivo_nombre: string | null;
+  archivo_tamano: string | null;
+  comentario_becario: string | null;
+  calificacion_100: number | null;
+  comentario_revisor: string | null;
+  fecha_entrega: string | null;
+  fecha_revision: string | null;
+}
+
+interface ArchivoEnColaMasiva {
+  id_local: string;
+  archivo: File;
+  tamano_legible: string;
+  becario_id: number | null;
+  auto_detectado: boolean;
+  nota_100: string;
+  estado_subida: "pendiente" | "subiendo" | "completado" | "error";
+  mensaje_error?: string;
+}
+
+const PALABRAS_IGNORADAS_EMPAREJAMIENTO = new Set([
+  "tarea",
+  "tareas",
+  "ceti",
+  "lideres",
+  "escuela",
+  "modulo",
+  "mod",
+  "entrega",
+  "trabajo",
+  "practica",
+  "informe",
+  "bumand",
+  "diaconia",
+  "pdf",
+  "doc",
+  "docx",
+  "img",
+  "imagen",
+  "foto",
+  "scan",
+  "final",
+  "corregido",
+  "version",
+  "v1",
+  "v2",
+  "de",
+  "del",
+  "la",
+  "el",
+  "los",
+  "las",
+  "en",
+  "para",
+  "por",
+  "con",
+  "semestre",
+  "2024",
+  "2025",
+  "2026",
+  "2027",
+]);
+
+function formatearTamanoArchivoLegible(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function normalizarSinTildes(texto: string): string {
+  return texto
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function tokenizarNombreArchivo(nombre_archivo: string): string[] {
+  const sin_extension = nombre_archivo.replace(/\.[a-z0-9]{2,5}$/i, "");
+  return normalizarSinTildes(sin_extension)
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((t) => {
+      if (t.length < 2) return false;
+      if (PALABRAS_IGNORADAS_EMPAREJAMIENTO.has(t)) return false;
+      if (/^\d{1,2}$/.test(t)) return false;
+      return true;
+    });
+}
+
+function emparejarArchivoConBecario(
+  nombre_archivo: string,
+  nomina: Array<{ becario_id: number; nombre_completo: string; ci: string }>,
+  ids_ya_asignados: Set<number>
+): number | null {
+  if (!nomina.length) return null;
+
+  const sin_extension = nombre_archivo.replace(/\.[a-z0-9]{2,5}$/i, "");
+  const texto_norm = normalizarSinTildes(sin_extension).replace(/[^a-z0-9]+/g, " ").trim();
+  const tokens_archivo = tokenizarNombreArchivo(nombre_archivo);
+  const digitos_archivo = texto_norm.match(/\d{5,}/g) || [];
+
+  let mejor_puntaje = 0;
+  let candidatos_top: number[] = [];
+
+  for (const becario of nomina) {
+    let puntaje = 0;
+
+    // 1. Coincidencia exacta por C.I. (solo dígitos principales >= 5)
+    const ci_limpio = (becario.ci || "").replace(/[^0-9]/g, "");
+    if (ci_limpio.length >= 5 && digitos_archivo.some((d) => d === ci_limpio || d.includes(ci_limpio) || ci_limpio.includes(d))) {
+      puntaje = 100;
+    }
+
+    // 2. Coincidencia por nombre completo normalizado
+    const nombre_norm = normalizarSinTildes(becario.nombre_completo || "")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+    if (puntaje < 95 && nombre_norm.length >= 5 && texto_norm.includes(nombre_norm)) {
+      puntaje = 95;
+    }
+
+    // 3. Coincidencia por tokens (nombres y apellidos)
+    if (puntaje < 95 && tokens_archivo.length > 0 && nombre_norm) {
+      const tokens_becario = nombre_norm
+        .split(/\s+/)
+        .filter((t) => t.length >= 2 && !PALABRAS_IGNORADAS_EMPAREJAMIENTO.has(t));
+
+      let exactos = 0;
+      let parciales = 0;
+      const usados = new Set<string>();
+
+      for (const tb of tokens_becario) {
+        if (tokens_archivo.includes(tb)) {
+          exactos++;
+          usados.add(tb);
+        } else if (
+          tb.length >= 4 &&
+          tokens_archivo.some(
+            (ta) => ta.length >= 4 && (ta.startsWith(tb) || tb.startsWith(ta))
+          )
+        ) {
+          parciales++;
+          usados.add(tb);
+        }
+      }
+
+      if (exactos > 0 || parciales >= 2) {
+        let puntaje_tokens = exactos * 30 + parciales * 12;
+        if (exactos >= 2) puntaje_tokens += 15;
+        if (usados.size === tokens_becario.length && tokens_becario.length >= 2) {
+          puntaje_tokens += 15;
+        }
+        puntaje = Math.max(puntaje, puntaje_tokens);
+      }
+    }
+
+    if (puntaje >= 30) {
+      if (puntaje > mejor_puntaje) {
+        mejor_puntaje = puntaje;
+        candidatos_top = [becario.becario_id];
+      } else if (puntaje === mejor_puntaje) {
+        candidatos_top.push(becario.becario_id);
+      }
+    }
+  }
+
+  if (candidatos_top.length === 1) {
+    return candidatos_top[0];
+  }
+
+  if (candidatos_top.length > 1 && mejor_puntaje >= 60) {
+    const no_asignado = candidatos_top.find((id) => !ids_ya_asignados.has(id));
+    if (no_asignado !== undefined) return no_asignado;
+  }
+
+  return null;
 }
 
 export function EscuelaLideresClassroom({
@@ -243,6 +435,34 @@ export function EscuelaLideresClassroom({
   const [nota_calificacion_input, set_nota_calificacion_input] = useState<string>("");
   const [retroalimentacion_input, set_retroalimentacion_input] = useState<string>("");
   const [guardando_revision, set_guardando_revision] = useState<boolean>(false);
+  const [subiendo_pdf_individual_admin, set_subiendo_pdf_individual_admin] = useState<boolean>(false);
+
+  // Estado del Modal de Carga Masiva y Control de Entregas (23 becarios)
+  const [modal_masivo_abierto, set_modal_masivo_abierto] = useState<boolean>(false);
+  const [tarea_masiva_activa, set_tarea_masiva_activa] = useState<TareaCetiCanonica | null>(null);
+  const [periodo_id_masivo, set_periodo_id_masivo] = useState<number>(2);
+  const [entregas_masivas, set_entregas_masivas] = useState<EntregaBecarioTareaItem[]>([]);
+  const [cargando_entregas_masivas, set_cargando_entregas_masivas] = useState<boolean>(false);
+  const [busqueda_masiva, set_busqueda_masiva] = useState<string>("");
+  const [filtro_estado_masivo, set_filtro_estado_masivo] = useState<
+    "todos" | "pendiente" | "entregado" | "revisado" | "observado"
+  >("todos");
+  const [cola_archivos_masivos, set_cola_archivos_masivos] = useState<ArchivoEnColaMasiva[]>([]);
+  const [arrastrando_archivos, set_arrastrando_archivos] = useState<boolean>(false);
+  const [subiendo_lote_masivo, set_subiendo_lote_masivo] = useState<boolean>(false);
+  const [progreso_lote, set_progreso_lote] = useState<{
+    actual: number;
+    total: number;
+    subidos: number;
+    errores: number;
+    archivo_actual: string;
+  } | null>(null);
+  const [resumen_ultimo_lote, set_resumen_ultimo_lote] = useState<{
+    subidos: number;
+    errores: number;
+    calificados: number;
+  } | null>(null);
+  const [subiendo_becario_fila_id, set_subiendo_becario_fila_id] = useState<number | null>(null);
 
   // Carga desde el backend (catálogo global + entregas del becario seleccionado)
   const cargarTareas = useCallback(async () => {
@@ -972,6 +1192,499 @@ export function EscuelaLideresClassroom({
     }
   };
 
+  // ==============================================================
+  // CARGA MASIVA Y CONTROL DE ENTREGAS DE TODOS LOS BECARIOS (WEB)
+  // ==============================================================
+  const cargarEntregasTareaMasiva = useCallback(
+    async (numero_tarea: number) => {
+      set_cargando_entregas_masivas(true);
+      try {
+        const respuesta = await clienteApi.get<any>(
+          `/evaluaciones/escuela-lideres/tarea/${numero_tarea}/entregas`
+        );
+        if (respuesta?.periodo_id) {
+          set_periodo_id_masivo(Number(respuesta.periodo_id));
+        }
+        const lista = Array.isArray(respuesta?.entregas) ? respuesta.entregas : [];
+        const normalizadas: EntregaBecarioTareaItem[] = lista.map((item: any) => ({
+          becario_id: Number(item.becario_id),
+          nombre_completo: item.nombre_completo || `Becario #${item.becario_id}`,
+          ci: item.ci || "",
+          carrera: item.carrera || "BUMAND",
+          entrega_id: item.entrega_id ?? null,
+          estado: (item.estado || "pendiente") as EntregaBecarioTareaItem["estado"],
+          archivo_url: item.archivo_url || item.archivo_evidencia_url || null,
+          archivo_nombre: item.archivo_nombre || item.nombre_archivo || null,
+          archivo_tamano: item.archivo_tamano || item.tamano_archivo || null,
+          comentario_becario: item.comentario_becario || null,
+          calificacion_100:
+            item.calificacion_100 !== null && item.calificacion_100 !== undefined
+              ? Number(item.calificacion_100)
+              : null,
+          comentario_revisor: item.comentario_revisor || null,
+          fecha_entrega: item.fecha_entrega
+            ? String(item.fecha_entrega).substring(0, 10)
+            : null,
+          fecha_revision: item.fecha_revision
+            ? String(item.fecha_revision).substring(0, 10)
+            : null,
+        }));
+        set_entregas_masivas(normalizadas);
+      } catch (error) {
+        toast.error("No se pudo cargar el control de entregas de la tarea", {
+          description: extraerMensajeError(
+            error,
+            "Verifique la conexión con el servidor e intente nuevamente."
+          ),
+        });
+        set_entregas_masivas(
+          becarios_disponibles.map((b) => ({
+            becario_id: b.id,
+            nombre_completo: b.nombre_completo,
+            ci: b.ci,
+            carrera: b.carrera,
+            entrega_id: null,
+            estado: "pendiente",
+            archivo_url: null,
+            archivo_nombre: null,
+            archivo_tamano: null,
+            comentario_becario: null,
+            calificacion_100: null,
+            comentario_revisor: null,
+            fecha_entrega: null,
+            fecha_revision: null,
+          }))
+        );
+      } finally {
+        set_cargando_entregas_masivas(false);
+      }
+    },
+    [becarios_disponibles]
+  );
+
+  const abrirModalCargaMasiva = (tarea: TareaCetiCanonica, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    set_tarea_masiva_activa(tarea);
+    set_busqueda_masiva("");
+    set_filtro_estado_masivo("todos");
+    set_cola_archivos_masivos([]);
+    set_progreso_lote(null);
+    set_resumen_ultimo_lote(null);
+    set_arrastrando_archivos(false);
+    set_modal_masivo_abierto(true);
+    cargarEntregasTareaMasiva(tarea.numero);
+  };
+
+  const agregarArchivosAColaMasiva = (archivos_entrada: FileList | File[]) => {
+    const lista_archivos = Array.from(archivos_entrada);
+    if (lista_archivos.length === 0) return;
+
+    const nomina_base =
+      entregas_masivas.length > 0
+        ? entregas_masivas.map((e) => ({
+            becario_id: e.becario_id,
+            nombre_completo: e.nombre_completo,
+            ci: e.ci,
+          }))
+        : becarios_disponibles.map((b) => ({
+            becario_id: b.id,
+            nombre_completo: b.nombre_completo,
+            ci: b.ci,
+          }));
+
+    const ids_ya_asignados = new Set<number>(
+      cola_archivos_masivos
+        .map((c) => c.becario_id)
+        .filter((id): id is number => id !== null)
+    );
+
+    const nuevos_items: ArchivoEnColaMasiva[] = [];
+    let omitidos_tamano = 0;
+    let detectados_auto = 0;
+
+    for (const archivo of lista_archivos) {
+      if (archivo.size > 25 * 1024 * 1024) {
+        omitidos_tamano++;
+        continue;
+      }
+      const becario_match = emparejarArchivoConBecario(
+        archivo.name,
+        nomina_base,
+        ids_ya_asignados
+      );
+      if (becario_match !== null) {
+        ids_ya_asignados.add(becario_match);
+        detectados_auto++;
+      }
+      nuevos_items.push({
+        id_local: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        archivo,
+        tamano_legible: formatearTamanoArchivoLegible(archivo.size),
+        becario_id: becario_match,
+        auto_detectado: becario_match !== null,
+        nota_100: "",
+        estado_subida: "pendiente",
+      });
+    }
+
+    if (omitidos_tamano > 0) {
+      toast.warning(
+        `${omitidos_tamano} archivo(s) exceden el límite de 25 MB y fueron omitidos.`
+      );
+    }
+
+    if (nuevos_items.length > 0) {
+      set_cola_archivos_masivos((prev) => [...prev, ...nuevos_items]);
+      set_resumen_ultimo_lote(null);
+      toast.success(
+        `${nuevos_items.length} archivo(s) añadidos a la cola (${detectados_auto} auto-emparejados).`
+      );
+    }
+  };
+
+  const manejarSoltarArchivosMasivos = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    set_arrastrando_archivos(false);
+    if (subiendo_lote_masivo) return;
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      agregarArchivosAColaMasiva(e.dataTransfer.files);
+    }
+  };
+
+  const ejecutarCargaMasivaEnLote = async () => {
+    if (!tarea_masiva_activa) return;
+
+    const items_listos = cola_archivos_masivos.filter(
+      (item) => item.becario_id !== null && item.estado_subida !== "completado"
+    );
+
+    if (items_listos.length === 0) {
+      toast.error(
+        "Asigne al menos un becario a los archivos en cola antes de iniciar la subida."
+      );
+      return;
+    }
+
+    set_subiendo_lote_masivo(true);
+    set_resumen_ultimo_lote(null);
+    let subidos = 0;
+    let errores = 0;
+    let calificados = 0;
+
+    try {
+      for (let idx = 0; idx < items_listos.length; idx++) {
+        const item = items_listos[idx];
+        const becario_id_objetivo = item.becario_id!;
+        set_progreso_lote({
+          actual: idx + 1,
+          total: items_listos.length,
+          subidos,
+          errores,
+          archivo_actual: item.archivo.name,
+        });
+
+        set_cola_archivos_masivos((prev) =>
+          prev.map((c) =>
+            c.id_local === item.id_local
+              ? { ...c, estado_subida: "subiendo", mensaje_error: undefined }
+              : c
+          )
+        );
+
+        try {
+          const form_data = new FormData();
+          form_data.append("archivo", item.archivo);
+          form_data.append("becario_id", String(becario_id_objetivo));
+          form_data.append("periodo_id", String(periodo_id_masivo));
+          form_data.append(
+            "comentario_becario",
+            "Evidencia cargada por coordinación desde Classroom Web."
+          );
+
+          const res_subida = await clienteApi.post<any>(
+            `/evaluaciones/escuela-lideres/tarea/${tarea_masiva_activa.numero}/evidencia`,
+            form_data,
+            { tiempo_espera_ms: 45000, reintentos: 0 }
+          );
+
+          // Si se ingresó una calificación opcional (0-100), calificar inmediatamente
+          const nota_texto = item.nota_100.trim();
+          if (nota_texto !== "") {
+            const nota_num = Number(nota_texto);
+            if (!Number.isNaN(nota_num) && nota_num >= 0 && nota_num <= 100) {
+              const becario_info = entregas_masivas.find(
+                (e) => e.becario_id === becario_id_objetivo
+              );
+              const entrega_id_creada = res_subida?.entrega?.id;
+              const payload_revision = {
+                becario_id: becario_id_objetivo,
+                becario_nombre: becario_info?.nombre_completo,
+                ...(becario_info?.ci ? { becario_ci: becario_info.ci } : {}),
+                periodo_id: periodo_id_masivo,
+                tarea_numero: tarea_masiva_activa.numero,
+                estado: "revisado" as const,
+                puntaje_obtenido: nota_num,
+                comentario_revisor: "Calificado durante carga masiva desde Classroom Web.",
+              };
+
+              if (entrega_id_creada) {
+                await clienteApi.patch(
+                  `/evaluaciones/escuela-lideres/entregas/${entrega_id_creada}/revisar`,
+                  payload_revision
+                );
+              } else {
+                await clienteApi.post(
+                  `/evaluaciones/escuela-lideres/tarea/${tarea_masiva_activa.numero}/revisar`,
+                  payload_revision
+                );
+              }
+              calificados++;
+            }
+          }
+
+          subidos++;
+          set_cola_archivos_masivos((prev) =>
+            prev.map((c) =>
+              c.id_local === item.id_local
+                ? { ...c, estado_subida: "completado", mensaje_error: undefined }
+                : c
+            )
+          );
+        } catch (error) {
+          errores++;
+          const msg_error = extraerMensajeError(
+            error,
+            "No se pudo subir la evidencia al servidor."
+          );
+          set_cola_archivos_masivos((prev) =>
+            prev.map((c) =>
+              c.id_local === item.id_local
+                ? { ...c, estado_subida: "error", mensaje_error: msg_error }
+                : c
+            )
+          );
+        }
+
+        set_progreso_lote({
+          actual: idx + 1,
+          total: items_listos.length,
+          subidos,
+          errores,
+          archivo_actual: item.archivo.name,
+        });
+      }
+
+      set_resumen_ultimo_lote({ subidos, errores, calificados });
+      await Promise.all([
+        cargarEntregasTareaMasiva(tarea_masiva_activa.numero),
+        cargarTareas(),
+      ]);
+
+      if (errores === 0) {
+        toast.success(`Carga masiva completada: ${subidos} subidos, 0 errores`, {
+          description:
+            calificados > 0
+              ? `Además se asentaron ${calificados} calificación(es) automáticamente.`
+              : "Todas las evidencias PDF fueron guardadas en almacenamiento institucional.",
+        });
+      } else {
+        toast.warning(
+          `Carga masiva finalizada: ${subidos} subidos, ${errores} errores`,
+          {
+            description:
+              "Revise las filas marcadas en rojo dentro de la cola para reintentar.",
+          }
+        );
+      }
+    } finally {
+      set_subiendo_lote_masivo(false);
+    }
+  };
+
+  const subirPdfIndividualEnFilaMasiva = async (
+    fila: EntregaBecarioTareaItem,
+    archivo: File
+  ) => {
+    if (!tarea_masiva_activa) return;
+    if (archivo.size > 25 * 1024 * 1024) {
+      toast.error("El archivo no debe exceder 25 MB.");
+      return;
+    }
+
+    set_subiendo_becario_fila_id(fila.becario_id);
+    try {
+      const form_data = new FormData();
+      form_data.append("archivo", archivo);
+      form_data.append("becario_id", String(fila.becario_id));
+      form_data.append("periodo_id", String(periodo_id_masivo));
+      form_data.append(
+        "comentario_becario",
+        "Evidencia cargada individualmente por coordinación desde Classroom Web."
+      );
+
+      await clienteApi.post(
+        `/evaluaciones/escuela-lideres/tarea/${tarea_masiva_activa.numero}/evidencia`,
+        form_data,
+        { tiempo_espera_ms: 45000, reintentos: 0 }
+      );
+
+      toast.success(`PDF guardado para ${fila.nombre_completo}`, {
+        description: `Archivo "${archivo.name}" registrado en Tarea #${tarea_masiva_activa.numero}.`,
+      });
+
+      await Promise.all([
+        cargarEntregasTareaMasiva(tarea_masiva_activa.numero),
+        cargarTareas(),
+      ]);
+    } catch (error) {
+      toast.error(`Error al subir PDF de ${fila.nombre_completo}`, {
+        description: extraerMensajeError(error, "No se pudo subir el documento."),
+      });
+    } finally {
+      set_subiendo_becario_fila_id(null);
+    }
+  };
+
+  const subirPdfPorBecarioEnModalRevision = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const archivo = e.target.files?.[0];
+    e.target.value = "";
+    if (!archivo || !tarea_activa) return;
+
+    if (archivo.size > 25 * 1024 * 1024) {
+      toast.error("El archivo no debe exceder 25 MB.");
+      return;
+    }
+
+    set_subiendo_pdf_individual_admin(true);
+    try {
+      const form_data = new FormData();
+      form_data.append("archivo", archivo);
+      form_data.append("becario_id", String(becario_seleccionado_id));
+      form_data.append(
+        "comentario_becario",
+        comentario_entrega ||
+          "Evidencia cargada por el coordinador/docente desde el modal de revisión."
+      );
+
+      const respuesta = await clienteApi.post<any>(
+        `/evaluaciones/escuela-lideres/tarea/${tarea_activa.numero}/evidencia`,
+        form_data,
+        { tiempo_espera_ms: 45000, reintentos: 0 }
+      );
+
+      const url_nueva =
+        respuesta?.archivo_evidencia_url ||
+        respuesta?.url ||
+        respuesta?.entrega?.archivo_evidencia_url ||
+        "";
+      const nombre_nuevo =
+        respuesta?.nombre_archivo ||
+        respuesta?.entrega?.nombre_archivo ||
+        archivo.name;
+      const tamano_nuevo =
+        respuesta?.tamano_archivo ||
+        respuesta?.entrega?.tamano_archivo ||
+        formatearTamanoArchivoLegible(archivo.size);
+      const entrega_id_nueva = respuesta?.entrega?.id ?? tarea_activa.entrega_id;
+      const estado_nuevo: TareaCetiCanonica["estado"] =
+        respuesta?.entrega?.estado ||
+        (tarea_activa.estado === "revisado" ? "revisado" : "entregado");
+
+      set_archivo_entrega_nombre(nombre_nuevo);
+      set_archivo_entrega_url(url_nueva);
+      set_archivo_entrega_tamano(tamano_nuevo);
+      set_tarea_activa((prev) =>
+        prev
+          ? {
+              ...prev,
+              entrega_id: entrega_id_nueva,
+              estado: estado_nuevo,
+              archivo_nombre: nombre_nuevo,
+              archivo_url: url_nueva,
+              archivo_tamano: tamano_nuevo,
+            }
+          : prev
+      );
+      set_tareas((prev) =>
+        prev.map((t) =>
+          t.numero === tarea_activa.numero
+            ? {
+                ...t,
+                entrega_id: entrega_id_nueva,
+                estado: estado_nuevo,
+                archivo_nombre: nombre_nuevo,
+                archivo_url: url_nueva,
+                archivo_tamano: tamano_nuevo,
+              }
+            : t
+        )
+      );
+
+      toast.success("PDF subido y asociado al becario correctamente", {
+        description: `"${nombre_nuevo}" listo para visualizar y calificar.`,
+      });
+      await cargarTareas();
+    } catch (error) {
+      toast.error("No se pudo subir el PDF por el becario", {
+        description: extraerMensajeError(error, "Error al guardar el archivo en el servidor."),
+      });
+    } finally {
+      set_subiendo_pdf_individual_admin(false);
+    }
+  };
+
+  const entregas_masivas_filtradas = useMemo(() => {
+    const q = normalizarSinTildes(busqueda_masiva.trim());
+    return entregas_masivas.filter((fila) => {
+      if (filtro_estado_masivo !== "todos" && fila.estado !== filtro_estado_masivo) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        normalizarSinTildes(fila.nombre_completo).includes(q) ||
+        normalizarSinTildes(fila.ci).includes(q) ||
+        normalizarSinTildes(fila.carrera).includes(q) ||
+        normalizarSinTildes(fila.archivo_nombre || "").includes(q)
+      );
+    });
+  }, [entregas_masivas, busqueda_masiva, filtro_estado_masivo]);
+
+  const resumen_entregas_masivas = useMemo(() => {
+    return {
+      total: entregas_masivas.length,
+      pendientes: entregas_masivas.filter((e) => e.estado === "pendiente").length,
+      entregadas: entregas_masivas.filter((e) => e.estado === "entregado").length,
+      revisadas: entregas_masivas.filter((e) => e.estado === "revisado").length,
+      observadas: entregas_masivas.filter((e) => e.estado === "observado").length,
+      con_evidencia: entregas_masivas.filter((e) => Boolean(e.archivo_url)).length,
+    };
+  }, [entregas_masivas]);
+
+  const cantidad_cola_lista = useMemo(
+    () =>
+      cola_archivos_masivos.filter(
+        (c) => c.becario_id !== null && c.estado_subida !== "completado"
+      ).length,
+    [cola_archivos_masivos]
+  );
+
+  const becarios_duplicados_en_cola = useMemo(() => {
+    const conteo = new Map<number, number>();
+    for (const item of cola_archivos_masivos) {
+      if (item.becario_id !== null && item.estado_subida !== "completado") {
+        conteo.set(item.becario_id, (conteo.get(item.becario_id) || 0) + 1);
+      }
+    }
+    const duplicados = new Set<number>();
+    conteo.forEach((cantidad, id) => {
+      if (cantidad > 1) duplicados.add(id);
+    });
+    return duplicados;
+  }, [cola_archivos_masivos]);
+
   const tareas_filtradas = tareas.filter((t) => {
     if (filtro_estado === "pendientes" && t.estado !== "pendiente") return false;
     if (filtro_estado === "entregadas" && t.estado !== "entregado") return false;
@@ -1364,31 +2077,43 @@ export function EscuelaLideresClassroom({
                 </div>
 
                 {es_supervisor_o_admin && (
-                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2">
+                  <div className="pt-2 border-t border-slate-200/70 space-y-2">
                     <Button
                       type="button"
                       size="sm"
-                      variant="outline"
-                      onClick={(e) => abrirModalEditarTarea(tarea, e)}
-                      className="h-7 px-2.5 text-[10px] font-bold text-slate-700 border-slate-200 hover:bg-slate-100 rounded-full gap-1 cursor-pointer"
+                      onClick={(e) => abrirModalCargaMasiva(tarea, e)}
+                      className="w-full h-8 px-3 text-[11px] font-bold bg-[#007BBE] hover:bg-[#035683] text-white rounded-xl gap-1.5 shadow-2xs cursor-pointer"
                     >
-                      <Pencil className="w-3 h-3 text-[#035683]" />
-                      Editar Tarea
+                      <UploadCloud className="w-3.5 h-3.5 text-[#FFB600]" />
+                      Entregas / Carga Masiva ({becarios_disponibles.length || 23})
                     </Button>
 
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={(e) => enviarTareaIndividualAApk(tarea, e)}
-                      className={`h-7 px-2.5 text-[10px] font-bold rounded-full gap-1 cursor-pointer ${
-                        tarea.publicada_apk
-                          ? "bg-emerald-50 text-emerald-800 border border-emerald-400 hover:bg-emerald-100"
-                          : "bg-[#035683] hover:bg-[#024063] text-white"
-                      }`}
-                    >
-                      <Send className={`w-3 h-3 ${tarea.publicada_apk ? "text-emerald-600" : "text-[#FFB600]"}`} />
-                      {tarea.publicada_apk ? "Publicado en APK" : "Enviar Tarea a APK"}
-                    </Button>
+                    <div className="flex items-center justify-between gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={(e) => abrirModalEditarTarea(tarea, e)}
+                        className="h-7 px-2.5 text-[10px] font-bold text-slate-700 border-slate-200 hover:bg-slate-100 rounded-full gap-1 cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3 text-[#035683]" />
+                        Editar Tarea
+                      </Button>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={(e) => enviarTareaIndividualAApk(tarea, e)}
+                        className={`h-7 px-2.5 text-[10px] font-bold rounded-full gap-1 cursor-pointer ${
+                          tarea.publicada_apk
+                            ? "bg-emerald-50 text-emerald-800 border border-emerald-400 hover:bg-emerald-100"
+                            : "bg-[#035683] hover:bg-[#024063] text-white"
+                        }`}
+                      >
+                        <Send className={`w-3 h-3 ${tarea.publicada_apk ? "text-emerald-600" : "text-[#FFB600]"}`} />
+                        {tarea.publicada_apk ? "Publicado en APK" : "Enviar Tarea a APK"}
+                      </Button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1757,10 +2482,40 @@ export function EscuelaLideresClassroom({
 
               {/* Sección de Evidencia / Archivo Entregado */}
               <div className="space-y-3">
-                <h4 className="text-xs font-bold text-[#035683] uppercase tracking-wider flex items-center gap-1.5">
-                  <FileText className="w-4 h-4 text-[#00ABBD]" />
-                  Evidencia o Archivo de la Asignación
-                </h4>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-[#035683] uppercase tracking-wider flex items-center gap-1.5">
+                    <FileText className="w-4 h-4 text-[#00ABBD]" />
+                    Evidencia o Archivo de la Asignación
+                  </h4>
+
+                  {es_supervisor_o_admin && (
+                    <label
+                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-bold border transition-colors ${
+                        subiendo_pdf_individual_admin
+                          ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
+                          : "bg-[#007BBE]/10 text-[#035683] border-[#007BBE]/30 hover:bg-[#007BBE]/20 cursor-pointer"
+                      }`}
+                    >
+                      <input
+                        type="file"
+                        accept=".pdf,image/*"
+                        disabled={subiendo_pdf_individual_admin}
+                        onChange={subirPdfPorBecarioEnModalRevision}
+                        className="hidden"
+                      />
+                      {subiendo_pdf_individual_admin ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#007BBE]" />
+                      ) : (
+                        <FileUp className="w-3.5 h-3.5 text-[#007BBE]" />
+                      )}
+                      <span>
+                        {subiendo_pdf_individual_admin
+                          ? "Subiendo PDF..."
+                          : "Subir / Reemplazar PDF por el becario"}
+                      </span>
+                    </label>
+                  )}
+                </div>
 
                 {archivo_entrega_nombre ? (
                   <div className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-3 shadow-2xs">
@@ -1809,6 +2564,29 @@ export function EscuelaLideresClassroom({
                       )}
                     </div>
                   </div>
+                ) : es_supervisor_o_admin ? (
+                  <label className="border-2 border-dashed border-[#007BBE]/40 hover:border-[#007BBE] rounded-xl p-6 flex flex-col items-center justify-center gap-2 bg-sky-50/30 cursor-pointer transition-colors shadow-2xs">
+                    {subiendo_pdf_individual_admin ? (
+                      <Loader2 className="w-6 h-6 text-[#007BBE] animate-spin" />
+                    ) : (
+                      <UploadCloud className="w-6 h-6 text-[#007BBE]" />
+                    )}
+                    <span className="text-xs font-bold text-[#035683]">
+                      {subiendo_pdf_individual_admin
+                        ? "Guardando PDF en el servidor..."
+                        : `Subir / Reemplazar PDF por ${nombre_becario_activo || "el becario"}`}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      Este becario aún no tiene archivo adjunto. Seleccione un PDF o imagen (máx. 25 MB) para subirlo ahora.
+                    </span>
+                    <input
+                      type="file"
+                      accept=".pdf,image/*"
+                      disabled={subiendo_pdf_individual_admin}
+                      onChange={subirPdfPorBecarioEnModalRevision}
+                      className="hidden"
+                    />
+                  </label>
                 ) : (
                   <label className="border-2 border-dashed border-[#00ABBD]/40 hover:border-[#00ABBD] rounded-xl p-6 flex flex-col items-center justify-center gap-2 bg-white cursor-pointer transition-colors shadow-2xs">
                     <Upload className="w-6 h-6 text-[#00ABBD]" />
@@ -2001,6 +2779,710 @@ export function EscuelaLideresClassroom({
           </DialogContent>
         </Dialog>
       )}
+      {/* ============================================================== */}
+      {/* DIÁLOGO MODAL: CARGA MASIVA Y CONTROL DE ENTREGAS (23 BECARIOS) */}
+      {/* ============================================================== */}
+      {tarea_masiva_activa && (
+        <Dialog
+          open={modal_masivo_abierto}
+          onOpenChange={(abierto) => {
+            if (!subiendo_lote_masivo) set_modal_masivo_abierto(abierto);
+          }}
+        >
+          <DialogContent
+            showCloseButton={false}
+            className="sm:max-w-5xl w-[calc(100%-1.5rem)] max-h-[92vh] flex flex-col p-0 overflow-hidden rounded-2xl bg-white border border-[#E5E7EB] shadow-2xl"
+          >
+            {/* Cabecera del Modal Masivo */}
+            <DialogHeader className="p-5 pb-4 border-b border-[#E5E7EB] bg-[#F8FAFC] shrink-0">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge className="bg-[#035683] text-white font-mono text-[10px]">
+                      Tarea #{tarea_masiva_activa.numero} · {tarea_masiva_activa.ponderacion}%
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className="border-[#00ABBD]/40 bg-[#00ABBD]/10 text-[#035683] text-[10px] font-bold"
+                    >
+                      {resumen_entregas_masivas.con_evidencia} / {resumen_entregas_masivas.total} con PDF
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className="border-emerald-300 bg-emerald-50 text-emerald-800 text-[10px] font-bold"
+                    >
+                      {resumen_entregas_masivas.revisadas} Revisadas
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className="border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-bold"
+                    >
+                      {resumen_entregas_masivas.pendientes} Pendientes
+                    </Badge>
+                  </div>
+                  <DialogTitle className="font-display text-lg font-bold text-[#035683]">
+                    Carga Masiva y Control de Entregas — Tarea #{tarea_masiva_activa.numero}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-muted-foreground">
+                    {tarea_masiva_activa.titulo} · Suba varios PDFs a la vez con auto-emparejamiento por nombre/C.I. o cargue individualmente por becario.
+                  </DialogDescription>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={cargando_entregas_masivas || subiendo_lote_masivo}
+                    onClick={() => cargarEntregasTareaMasiva(tarea_masiva_activa.numero)}
+                    className="h-8 px-3 text-xs font-bold rounded-xl border-slate-200 text-[#035683] gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${cargando_entregas_masivas ? "animate-spin" : ""}`}
+                    />
+                    Actualizar
+                  </Button>
+                </div>
+              </div>
+            </DialogHeader>
+
+            {/* Cuerpo scrollable */}
+            <DialogBody className="p-5 space-y-5 flex-1 overflow-y-auto">
+              {/* ZONA 1: CARGA MASIVA MULTI-PDF (DRAG & DROP + COLA EDITABLE) */}
+              <div className="rounded-2xl border border-[#007BBE]/25 bg-sky-50/35 p-4 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-[#035683] uppercase tracking-wider flex items-center gap-1.5">
+                      <UploadCloud className="w-4 h-4 text-[#007BBE]" />
+                      Zona de Carga Masiva (Multi-PDF con Auto-Emparejamiento)
+                    </h4>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Seleccione o arrastre múltiples PDFs/imágenes. El sistema detecta automáticamente al becario por nombre, apellidos o C.I.
+                    </p>
+                  </div>
+
+                  {cola_archivos_masivos.length > 0 && (
+                    <Badge className="bg-[#035683] text-white font-mono text-[10px] self-start sm:self-center">
+                      {cola_archivos_masivos.length} archivo(s) en cola
+                    </Badge>
+                  )}
+                </div>
+
+                {/* Área Drag & Drop + Selector múltiple */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!subiendo_lote_masivo) set_arrastrando_archivos(true);
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    set_arrastrando_archivos(false);
+                  }}
+                  onDrop={manejarSoltarArchivosMasivos}
+                  className={`border-2 border-dashed rounded-xl p-5 flex flex-col items-center justify-center text-center gap-2 transition-colors ${
+                    arrastrando_archivos
+                      ? "border-[#007BBE] bg-[#007BBE]/10"
+                      : "border-[#00ABBD]/50 bg-white hover:border-[#007BBE]"
+                  }`}
+                >
+                  <UploadCloud
+                    className={`w-7 h-7 ${
+                      arrastrando_archivos ? "text-[#035683]" : "text-[#007BBE]"
+                    }`}
+                  />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold text-[#035683]">
+                      Arrastre y suelte los archivos PDF aquí o selecciónelos desde su equipo
+                    </p>
+                    <p className="text-[10px] text-muted-foreground">
+                      Acepta PDF e imágenes (máx. 25 MB c/u). Ej: &quot;Juan_Perez_Tarea1.pdf&quot; o &quot;1234567_T1.pdf&quot;.
+                    </p>
+                  </div>
+                  <label
+                    className={`mt-1 inline-flex items-center gap-1.5 h-8 px-4 rounded-xl text-xs font-bold shadow-2xs transition-colors ${
+                      subiendo_lote_masivo
+                        ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+                        : "bg-[#035683] hover:bg-[#024063] text-white cursor-pointer"
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#FFB600]" />
+                    <span>Seleccionar múltiples PDFs</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,image/*"
+                      disabled={subiendo_lote_masivo}
+                      onChange={(e) => {
+                        if (e.target.files && e.target.files.length > 0) {
+                          agregarArchivosAColaMasiva(e.target.files);
+                        }
+                        e.target.value = "";
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {/* Barra de progreso en vivo durante carga masiva */}
+                {progreso_lote && subiendo_lote_masivo && (
+                  <div className="p-3 rounded-xl bg-white border border-[#007BBE]/30 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-bold text-[#035683]">
+                      <span className="flex items-center gap-1.5 truncate">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#007BBE] shrink-0" />
+                        Subiendo {progreso_lote.actual} de {progreso_lote.total}:{" "}
+                        <span className="font-mono text-[11px] text-slate-600 truncate">
+                          {progreso_lote.archivo_actual}
+                        </span>
+                      </span>
+                      <span className="font-mono shrink-0 ml-2">
+                        {Math.round((progreso_lote.actual / Math.max(1, progreso_lote.total)) * 100)}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#035683] via-[#007BBE] to-[#00ABBD] transition-all duration-300"
+                        style={{
+                          width: `${Math.round(
+                            (progreso_lote.actual / Math.max(1, progreso_lote.total)) * 100
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600">
+                      <span className="text-emerald-700 font-bold">
+                        {progreso_lote.subidos} subidos
+                      </span>
+                      <span className="text-rose-700 font-bold">
+                        {progreso_lote.errores} errores
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Resumen del último lote ejecutado */}
+                {resumen_ultimo_lote && !subiendo_lote_masivo && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                      resumen_ultimo_lote.errores === 0
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                        : "bg-amber-50 border-amber-300 text-amber-900"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-bold">
+                      {resumen_ultimo_lote.errores === 0 ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      )}
+                      <span>
+                        Resultado del lote: {resumen_ultimo_lote.subidos} subidos,{" "}
+                        {resumen_ultimo_lote.errores} errores
+                        {resumen_ultimo_lote.calificados > 0
+                          ? ` (${resumen_ultimo_lote.calificados} calificados)`
+                          : ""}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        set_cola_archivos_masivos((prev) =>
+                          prev.filter((c) => c.estado_subida !== "completado")
+                        )
+                      }
+                      className="h-7 px-2.5 text-[11px] font-bold text-[#035683] hover:bg-white/70 rounded-lg cursor-pointer"
+                    >
+                      Limpiar completados
+                    </Button>
+                  </div>
+                )}
+
+                {/* Cola editable de archivos seleccionados */}
+                {cola_archivos_masivos.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                      {cola_archivos_masivos.map((item) => {
+                        const es_duplicado =
+                          item.becario_id !== null &&
+                          item.estado_subida !== "completado" &&
+                          becarios_duplicados_en_cola.has(item.becario_id);
+
+                        return (
+                          <div
+                            key={item.id_local}
+                            className={`p-2.5 rounded-xl border bg-white grid grid-cols-1 md:grid-cols-12 gap-2 items-center text-xs ${
+                              item.estado_subida === "completado"
+                                ? "border-emerald-300 bg-emerald-50/40"
+                                : item.estado_subida === "error"
+                                ? "border-rose-300 bg-rose-50/40"
+                                : es_duplicado
+                                ? "border-amber-300 bg-amber-50/30"
+                                : "border-slate-200"
+                            }`}
+                          >
+                            {/* Archivo PDF */}
+                            <div className="md:col-span-4 flex items-center gap-2 min-w-0">
+                              <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                              <div className="min-w-0">
+                                <p
+                                  className="font-bold text-slate-800 truncate"
+                                  title={item.archivo.name}
+                                >
+                                  {item.archivo.name}
+                                </p>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-mono text-muted-foreground">
+                                    {item.tamano_legible}
+                                  </span>
+                                  {item.estado_subida === "completado" && (
+                                    <Badge className="bg-emerald-600 text-white text-[9px] px-1.5 py-0">
+                                      Subido
+                                    </Badge>
+                                  )}
+                                  {item.estado_subida === "subiendo" && (
+                                    <Badge className="bg-[#007BBE] text-white text-[9px] px-1.5 py-0">
+                                      Subiendo...
+                                    </Badge>
+                                  )}
+                                  {item.estado_subida === "error" && (
+                                    <Badge className="bg-rose-600 text-white text-[9px] px-1.5 py-0">
+                                      Error
+                                    </Badge>
+                                  )}
+                                  {item.estado_subida === "pendiente" && item.auto_detectado && (
+                                    <Badge
+                                      variant="outline"
+                                      className="border-emerald-300 bg-emerald-50 text-emerald-700 text-[9px] px-1.5 py-0"
+                                    >
+                                      Auto-detectado
+                                    </Badge>
+                                  )}
+                                  {es_duplicado && (
+                                    <Badge
+                                      variant="outline"
+                                      className="border-amber-400 bg-amber-50 text-amber-800 text-[9px] px-1.5 py-0"
+                                    >
+                                      Duplicado
+                                    </Badge>
+                                  )}
+                                </div>
+                                {item.mensaje_error && (
+                                  <p className="text-[10px] text-rose-700 mt-0.5 line-clamp-1">
+                                    {item.mensaje_error}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Selector de Becario */}
+                            <div className="md:col-span-5">
+                              <Select
+                                disabled={
+                                  subiendo_lote_masivo ||
+                                  item.estado_subida === "completado"
+                                }
+                                value={
+                                  item.becario_id !== null
+                                    ? String(item.becario_id)
+                                    : "__sin_asignar__"
+                                }
+                                onValueChange={(val: string | null) => {
+                                  const nuevo_id =
+                                    val && val !== "__sin_asignar__" ? Number(val) : null;
+                                  set_cola_archivos_masivos((prev) =>
+                                    prev.map((c) =>
+                                      c.id_local === item.id_local
+                                        ? {
+                                            ...c,
+                                            becario_id: nuevo_id,
+                                            auto_detectado: false,
+                                            estado_subida:
+                                              c.estado_subida === "error"
+                                                ? "pendiente"
+                                                : c.estado_subida,
+                                          }
+                                        : c
+                                    )
+                                  );
+                                }}
+                              >
+                                <SelectTrigger
+                                  className={`h-8 text-xs rounded-lg ${
+                                    item.becario_id === null
+                                      ? "border-amber-400 bg-amber-50/50 text-amber-900 font-semibold"
+                                      : "border-slate-200 font-semibold text-[#035683]"
+                                  }`}
+                                >
+                                  <SelectValue placeholder="Elegir becario..." />
+                                </SelectTrigger>
+                                <SelectContent className="rounded-xl border-[#E5E7EB] max-h-64">
+                                  <SelectItem
+                                    value="__sin_asignar__"
+                                    className="text-xs text-amber-700 font-semibold"
+                                  >
+                                    — Elegir becario —
+                                  </SelectItem>
+                                  {entregas_masivas.map((b) => (
+                                    <SelectItem
+                                      key={b.becario_id}
+                                      value={String(b.becario_id)}
+                                      className="text-xs"
+                                    >
+                                      {b.nombre_completo}
+                                      {b.ci ? ` · CI ${b.ci}` : ""}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            {/* Nota opcional 0-100 */}
+                            <div className="md:col-span-2">
+                              <Input
+                                type="number"
+                                min={0}
+                                max={100}
+                                disabled={
+                                  subiendo_lote_masivo ||
+                                  item.estado_subida === "completado"
+                                }
+                                value={item.nota_100}
+                                onChange={(e) => {
+                                  const valor = e.target.value;
+                                  set_cola_archivos_masivos((prev) =>
+                                    prev.map((c) =>
+                                      c.id_local === item.id_local
+                                        ? { ...c, nota_100: valor }
+                                        : c
+                                    )
+                                  );
+                                }}
+                                placeholder="Nota (0-100)"
+                                className="h-8 text-xs font-mono text-center rounded-lg border-slate-200"
+                              />
+                            </div>
+
+                            {/* Quitar de la cola */}
+                            <div className="md:col-span-1 flex justify-end">
+                              <button
+                                type="button"
+                                disabled={subiendo_lote_masivo}
+                                onClick={() =>
+                                  set_cola_archivos_masivos((prev) =>
+                                    prev.filter((c) => c.id_local !== item.id_local)
+                                  )
+                                }
+                                className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg disabled:opacity-40 cursor-pointer"
+                                title="Quitar archivo de la cola"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Botonera de acción del lote */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-sky-200/70">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={subiendo_lote_masivo}
+                        onClick={() => {
+                          set_cola_archivos_masivos([]);
+                          set_resumen_ultimo_lote(null);
+                        }}
+                        className="h-8 px-3 text-xs font-bold text-slate-600 border-slate-300 rounded-xl cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+                        Vaciar cola
+                      </Button>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={subiendo_lote_masivo || cantidad_cola_lista === 0}
+                        onClick={ejecutarCargaMasivaEnLote}
+                        className="h-9 px-5 bg-[#035683] hover:bg-[#024063] text-white font-bold text-xs rounded-xl gap-1.5 shadow-sm cursor-pointer"
+                      >
+                        {subiendo_lote_masivo ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#FFB600]" />
+                        ) : (
+                          <UploadCloud className="w-4 h-4 text-[#FFB600]" />
+                        )}
+                        {subiendo_lote_masivo
+                          ? "Subiendo lote..."
+                          : `Subir ${cantidad_cola_lista} PDF${
+                              cantidad_cola_lista === 1 ? "" : "s"
+                            } en lote`}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* ZONA 2: TABLA DE CONTROL DE LOS 23 BECARIOS */}
+              <div className="space-y-3">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                    {(
+                      [
+                        { id: "todos", etiqueta: `Todos (${resumen_entregas_masivas.total})` },
+                        {
+                          id: "pendiente",
+                          etiqueta: `Pendientes (${resumen_entregas_masivas.pendientes})`,
+                        },
+                        {
+                          id: "entregado",
+                          etiqueta: `Entregadas (${resumen_entregas_masivas.entregadas})`,
+                        },
+                        {
+                          id: "revisado",
+                          etiqueta: `Revisadas (${resumen_entregas_masivas.revisadas})`,
+                        },
+                        {
+                          id: "observado",
+                          etiqueta: `Observadas (${resumen_entregas_masivas.observadas})`,
+                        },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => set_filtro_estado_masivo(tab.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                          filtro_estado_masivo === tab.id
+                            ? "bg-[#035683] text-white shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        {tab.etiqueta}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative w-full md:w-64">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                    <Input
+                      type="text"
+                      value={busqueda_masiva}
+                      onChange={(e) => set_busqueda_masiva(e.target.value)}
+                      placeholder="Filtrar becario, C.I. o archivo..."
+                      className="h-8 pl-8 text-xs rounded-xl border-slate-200"
+                    />
+                  </div>
+                </div>
+
+                {/* Tabla responsiva de entregas */}
+                <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+                  {cargando_entregas_masivas ? (
+                    <div className="p-10 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                      <Loader2 className="w-6 h-6 animate-spin text-[#007BBE]" />
+                      <span>Cargando nómina de becarios y estado de entregas...</span>
+                    </div>
+                  ) : entregas_masivas_filtradas.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-muted-foreground">
+                      No se encontraron becarios con el filtro seleccionado.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase tracking-wider font-bold text-[#035683]">
+                            <th className="py-2.5 px-3">Becario</th>
+                            <th className="py-2.5 px-3">Estado</th>
+                            <th className="py-2.5 px-3">Evidencia PDF</th>
+                            <th className="py-2.5 px-3 text-center">Nota (/100)</th>
+                            <th className="py-2.5 px-3 text-right">Acciones</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {entregas_masivas_filtradas.map((fila) => {
+                            const tiene_pdf = Boolean(fila.archivo_url);
+                            const esta_subiendo_fila =
+                              subiendo_becario_fila_id === fila.becario_id;
+
+                            return (
+                              <tr
+                                key={fila.becario_id}
+                                className="hover:bg-slate-50/80 transition-colors"
+                              >
+                                {/* Becario */}
+                                <td className="py-2.5 px-3">
+                                  <div className="font-bold text-[#035683]">
+                                    {fila.nombre_completo}
+                                  </div>
+                                  <div className="text-[10px] text-muted-foreground font-mono">
+                                    {fila.ci ? `CI: ${fila.ci}` : `ID #${fila.becario_id}`}
+                                    {fila.carrera ? ` · ${fila.carrera}` : ""}
+                                  </div>
+                                </td>
+
+                                {/* Estado */}
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  {fila.estado === "revisado" ? (
+                                    <Badge className="bg-emerald-600 text-white text-[10px] font-bold gap-1">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Revisada
+                                    </Badge>
+                                  ) : fila.estado === "entregado" ? (
+                                    <Badge className="bg-[#00ABBD] text-[#035683] text-[10px] font-bold gap-1">
+                                      <Clock className="w-3 h-3" />
+                                      Entregada
+                                    </Badge>
+                                  ) : fila.estado === "observado" ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="border-rose-400 bg-rose-50 text-rose-700 text-[10px] font-bold"
+                                    >
+                                      Observada
+                                    </Badge>
+                                  ) : (
+                                    <Badge
+                                      variant="outline"
+                                      className="border-amber-400 bg-amber-50 text-amber-800 text-[10px]"
+                                    >
+                                      Pendiente
+                                    </Badge>
+                                  )}
+                                </td>
+
+                                {/* Evidencia PDF */}
+                                <td className="py-2.5 px-3 max-w-[230px]">
+                                  {tiene_pdf ? (
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                      <div className="min-w-0">
+                                        <p
+                                          className="font-semibold text-slate-700 truncate"
+                                          title={fila.archivo_nombre || "Evidencia.pdf"}
+                                        >
+                                          {fila.archivo_nombre || "Evidencia.pdf"}
+                                        </p>
+                                        <p className="text-[10px] text-muted-foreground font-mono">
+                                          {fila.archivo_tamano || "PDF"}
+                                          {fila.fecha_entrega ? ` · ${fila.fecha_entrega}` : ""}
+                                        </p>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400 italic">
+                                      Sin archivo
+                                    </span>
+                                  )}
+                                </td>
+
+                                {/* Nota (/100) */}
+                                <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                  {fila.calificacion_100 !== null ? (
+                                    <Badge className="bg-emerald-50 text-emerald-800 border border-emerald-300 font-mono text-[11px] font-bold">
+                                      {fila.calificacion_100}/100
+                                    </Badge>
+                                  ) : (
+                                    <span className="text-slate-400 font-mono">—</span>
+                                  )}
+                                </td>
+
+                                {/* Acciones */}
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    {tiene_pdf && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() =>
+                                          visor_archivo.abrirVisor({
+                                            url: fila.archivo_url,
+                                            titulo: `Tarea #${tarea_masiva_activa.numero} — ${fila.nombre_completo}`,
+                                            nombre_archivo:
+                                              fila.archivo_nombre ||
+                                              `Tarea_${tarea_masiva_activa.numero}_${fila.nombre_completo}.pdf`,
+                                            subtitulo: tarea_masiva_activa.titulo,
+                                          })
+                                        }
+                                        className="h-7 px-2.5 text-[11px] font-bold text-[#035683] border-[#035683]/30 hover:bg-[#035683]/10 rounded-lg gap-1 cursor-pointer"
+                                      >
+                                        <Eye className="w-3 h-3" />
+                                        Ver PDF
+                                      </Button>
+                                    )}
+
+                                    <label
+                                      className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-bold transition-colors ${
+                                        esta_subiendo_fila || subiendo_lote_masivo
+                                          ? "bg-slate-100 text-slate-400 cursor-not-allowed"
+                                          : tiene_pdf
+                                          ? "bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer"
+                                          : "bg-[#007BBE] hover:bg-[#035683] text-white cursor-pointer"
+                                      }`}
+                                    >
+                                      {esta_subiendo_fila ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Upload className="w-3 h-3" />
+                                      )}
+                                      <span>
+                                        {esta_subiendo_fila
+                                          ? "Subiendo..."
+                                          : tiene_pdf
+                                          ? "Reemplazar PDF"
+                                          : "Subir PDF"}
+                                      </span>
+                                      <input
+                                        type="file"
+                                        accept=".pdf,image/*"
+                                        disabled={esta_subiendo_fila || subiendo_lote_masivo}
+                                        onChange={(e) => {
+                                          const archivo_elegido = e.target.files?.[0];
+                                          e.target.value = "";
+                                          if (archivo_elegido) {
+                                            subirPdfIndividualEnFilaMasiva(
+                                              fila,
+                                              archivo_elegido
+                                            );
+                                          }
+                                        }}
+                                        className="hidden"
+                                      />
+                                    </label>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </DialogBody>
+
+            {/* Pie del Modal Masivo */}
+            <DialogFooter className="p-4 border-t border-[#E5E7EB] bg-[#F8FAFC] flex items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] text-muted-foreground">
+                Los documentos subidos se almacenan en Cloudflare R2 y se sincronizan automáticamente con la APK del becario.
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={subiendo_lote_masivo}
+                onClick={() => set_modal_masivo_abierto(false)}
+                className="h-9 px-4 text-xs font-bold border-[#E5E7EB] rounded-xl cursor-pointer"
+              >
+                Cerrar
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
       <ModalVisorArchivoEstandar {...visor_archivo.modal_props} />
     </div>
   );

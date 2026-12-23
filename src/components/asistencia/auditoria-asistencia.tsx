@@ -100,6 +100,28 @@ import {
   listarAsistenciasPaginadas,
   type ResumenAuditoriaAsistenciaApi,
 } from "@/servicios/asistencia.servicio";
+import { listarLugaresPractica } from "@/servicios/lugares-practica.servicio";
+
+export interface SedeCatalogoAsistencia {
+  id: number;
+  nombre: string;
+  direccion?: string;
+  radio_tolerancia_m?: number;
+}
+
+const SEDES_FALLBACK_PRACTICAS: SedeCatalogoAsistencia[] = [
+  { id: 1, nombre: "Oficina Central Bloque A" },
+];
+
+function ordenarSedesInstitucionales(sedes: SedeCatalogoAsistencia[]): SedeCatalogoAsistencia[] {
+  return [...sedes].sort((a, b) => {
+    const a_es_central = a.nombre.toLowerCase().includes("oficina central");
+    const b_es_central = b.nombre.toLowerCase().includes("oficina central");
+    if (a_es_central && !b_es_central) return -1;
+    if (!a_es_central && b_es_central) return 1;
+    return a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" });
+  });
+}
 
 export interface RegistroAuditoriaAsistencia {
   id: number;
@@ -107,6 +129,8 @@ export interface RegistroAuditoriaAsistencia {
   becario_nombre: string;
   carrera: string;
   sede_nombre: string;
+  lugar_practica_id?: number | null;
+  lugar_practica_nombre_explicito?: string | null;
   fecha: string;
   hora_ingreso: string;
   hora_salida: string | null;
@@ -144,6 +168,8 @@ export interface BecarioOficial {
   carrera: string;
   unidad: string;
   iglesia: string;
+  lugar_practica_id?: number | null;
+  lugar_practica_nombre?: string | null;
 }
 
 export const LISTA_23_BECARIOS_OFICIALES: BecarioOficial[] = [
@@ -259,21 +285,43 @@ function mapearRegistroAuditoria(item: any): RegistroAuditoriaAsistencia {
             : 0)
       );
 
+  const lugar_practica_id_raw = Number(
+    item.lugar_practica_id ?? item.lugar_practica?.id
+  );
+  const lugar_practica_id =
+    Number.isSafeInteger(lugar_practica_id_raw) && lugar_practica_id_raw > 0
+      ? lugar_practica_id_raw
+      : null;
+  const lugar_practica_nombre_explicito =
+    typeof item.lugar_practica?.nombre === "string" && item.lugar_practica.nombre.trim()
+      ? item.lugar_practica.nombre.trim()
+      : typeof item.lugar_practica === "string" && item.lugar_practica.trim()
+      ? item.lugar_practica.trim()
+      : null;
+  const sede_nombre_crudo =
+    typeof item.sede_nombre === "string" && item.sede_nombre.trim()
+      ? item.sede_nombre.trim()
+      : "";
+  const es_sede_fallback_generica =
+    sede_nombre_crudo.toLowerCase() === "oficina central bloque a";
+
   const nombre_sede =
     tipo_actividad_real === "escuela_lideres"
-      ? item.sede_nombre ||
+      ? lugar_practica_nombre_explicito ||
+        sede_nombre_crudo ||
         item.bloque ||
         "Escuela de Líderes Diaconales"
       : tipo_actividad_real === "acciones_servicio"
-      ? item.sede_nombre ||
+      ? lugar_practica_nombre_explicito ||
+        sede_nombre_crudo ||
         item.bloque ||
         item.becario?.iglesia?.nombre ||
         "Acción de Servicio Diaconal"
-      : item.sede_nombre ||
+      : lugar_practica_nombre_explicito ||
         item.bloque ||
+        (!es_sede_fallback_generica && sede_nombre_crudo) ||
         item.becario?.lugar_practica?.nombre ||
-        item.lugar_practica?.nombre ||
-        item.lugar_practica ||
+        sede_nombre_crudo ||
         "Oficina Central Diaconía IFD - El Alto";
 
   return {
@@ -287,6 +335,8 @@ function mapearRegistroAuditoria(item: any): RegistroAuditoriaAsistencia {
       "Becario Institucional",
     carrera: item.becario?.carrera || becario_match?.carrera || "Carrera BUMAND",
     sede_nombre: nombre_sede,
+    lugar_practica_id,
+    lugar_practica_nombre_explicito,
     fecha: fecha_str,
     hora_ingreso: item.hora_ingreso || "08:00",
     hora_salida: item.hora_salida || null,
@@ -383,6 +433,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
   const [manual_hora_ingreso, set_manual_hora_ingreso] = useState<string>("08:30");
   const [manual_hora_salida, set_manual_hora_salida] = useState<string>("12:30");
   const [manual_sede, set_manual_sede] = useState<string>(SEDES_POR_ACTIVIDAD.practicas[0]);
+  const [manual_lugar_practica_id, set_manual_lugar_practica_id] = useState<number | null>(null);
   const [manual_motivo, set_manual_motivo] = useState<string>(MOTIVOS_CONTINGENCIA[0]);
   const [manual_motivo_personalizado, set_manual_motivo_personalizado] = useState<string>("");
   const [manual_guardando, set_manual_guardando] = useState<boolean>(false);
@@ -482,7 +533,8 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
   );
 
   const [becarios_bd, set_becarios_bd] = useState<BecarioOficial[]>([]);
-  const [lugares_practica_bd, set_lugares_practica_bd] = useState<Array<{ id: number; nombre: string }>>([]);
+  const [lugares_practica_bd, set_lugares_practica_bd] = useState<SedeCatalogoAsistencia[]>([]);
+  const [cargando_lugares_fallo, set_cargando_lugares_fallo] = useState<boolean>(false);
 
   useEffect(() => {
     interface BecarioApiCrudo {
@@ -494,6 +546,8 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
       usuario?: { nombre?: string };
       iglesia?: { nombre?: string };
       iglesia_nombre?: string;
+      lugar_practica_id?: number | null;
+      lugar_practica?: { id?: number; nombre?: string } | null;
     }
 
     clienteApi
@@ -505,6 +559,13 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
               const id = Number(b?.id);
               const nombre = String(b?.nombre || b?.usuario?.nombre || "").trim();
               if (!Number.isSafeInteger(id) || id <= 0 || !nombre) return null;
+              const lp_id_raw = Number(b?.lugar_practica_id ?? b?.lugar_practica?.id);
+              const lugar_practica_id =
+                Number.isSafeInteger(lp_id_raw) && lp_id_raw > 0 ? lp_id_raw : null;
+              const lugar_practica_nombre =
+                typeof b?.lugar_practica?.nombre === "string" && b.lugar_practica.nombre.trim()
+                  ? b.lugar_practica.nombre.trim()
+                  : null;
               return {
                 id,
                 nombre,
@@ -512,6 +573,8 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                 carrera: String(b?.carrera || "Carrera BUMAND"),
                 unidad: String(b?.unidad || "Oficina Central"),
                 iglesia: String(b?.iglesia?.nombre || b?.iglesia_nombre || "Iglesia Institucional"),
+                lugar_practica_id,
+                lugar_practica_nombre,
               } as BecarioOficial;
             })
             .filter((item): item is BecarioOficial => item !== null);
@@ -523,12 +586,53 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
       .catch(() => {});
   }, []);
 
+  const sedes_practicas_disponibles = useMemo<SedeCatalogoAsistencia[]>(() => {
+    if (lugares_practica_bd.length > 0) {
+      return lugares_practica_bd;
+    }
+    return cargando_lugares_fallo ? SEDES_FALLBACK_PRACTICAS : [];
+  }, [lugares_practica_bd, cargando_lugares_fallo]);
+
+  const resolverSedeParaBecario = useCallback(
+    (
+      becario_id: number,
+      lista_becarios: BecarioOficial[],
+      lista_sedes: SedeCatalogoAsistencia[]
+    ): SedeCatalogoAsistencia | null => {
+      if (lista_sedes.length === 0) return null;
+      const becario = lista_becarios.find((b) => b.id === Number(becario_id));
+      if (becario?.lugar_practica_id) {
+        const sede_asignada = lista_sedes.find((s) => s.id === becario.lugar_practica_id);
+        if (sede_asignada) return sede_asignada;
+      }
+      return lista_sedes[0];
+    },
+    []
+  );
+
   const becarios_manual_disponibles = useMemo(
     () =>
       filtrarPorMentor(
         becarios_bd.length > 0 ? becarios_bd : LISTA_23_BECARIOS_OFICIALES
       ),
     [becarios_bd, filtrarPorMentor]
+  );
+
+  const aplicarPreseleccionSedePracticas = useCallback(
+    (becario_id: number) => {
+      const sede_objetivo = resolverSedeParaBecario(
+        becario_id,
+        becarios_manual_disponibles,
+        sedes_practicas_disponibles
+      );
+      if (sede_objetivo) {
+        set_manual_lugar_practica_id(sede_objetivo.id);
+        set_manual_sede(sede_objetivo.nombre);
+      } else {
+        set_manual_lugar_practica_id(null);
+      }
+    },
+    [becarios_manual_disponibles, sedes_practicas_disponibles, resolverSedeParaBecario]
   );
 
   const tiene_cambios_manual =
@@ -557,6 +661,24 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
       set_manual_becario_id(becarios_manual_disponibles[0].id);
     }
   }, [becarios_manual_disponibles, manual_becario_id]);
+
+  useEffect(() => {
+    if (manual_tipo_actividad !== "practicas") return;
+    if (sedes_practicas_disponibles.length === 0) return;
+    const seleccion_valida =
+      manual_lugar_practica_id !== null &&
+      sedes_practicas_disponibles.some((s) => s.id === manual_lugar_practica_id);
+    if (!seleccion_valida) {
+      aplicarPreseleccionSedePracticas(manual_becario_id);
+    }
+  }, [
+    modal_manual_abierto,
+    manual_tipo_actividad,
+    manual_becario_id,
+    manual_lugar_practica_id,
+    sedes_practicas_disponibles,
+    aplicarPreseleccionSedePracticas,
+  ]);
 
   const manejarGuardarAsistenciaManual = async () => {
     const becario_encontrado =
@@ -604,9 +726,29 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
 
     set_manual_guardando(true);
 
-    const lugar_coincidente = lugares_practica_bd.find(
-      (l) => l.nombre.trim().toLowerCase() === manual_sede.trim().toLowerCase()
-    );
+    const sede_practica_seleccionada =
+      manual_tipo_actividad === "practicas"
+        ? sedes_practicas_disponibles.find((l) => l.id === manual_lugar_practica_id) ??
+          resolverSedeParaBecario(
+            becario_encontrado.id,
+            becarios_manual_disponibles,
+            sedes_practicas_disponibles
+          )
+        : null;
+
+    const nombre_sede_envio =
+      manual_tipo_actividad === "practicas"
+        ? sede_practica_seleccionada?.nombre || manual_sede
+        : manual_sede;
+
+    const lugar_practica_id_envio =
+      manual_tipo_actividad === "practicas" &&
+      lugares_practica_bd.length > 0 &&
+      sede_practica_seleccionada &&
+      Number.isSafeInteger(sede_practica_seleccionada.id) &&
+      sede_practica_seleccionada.id > 0
+        ? sede_practica_seleccionada.id
+        : null;
 
     const payload: Record<string, unknown> = {
       becario_id: becario_encontrado.id,
@@ -615,10 +757,11 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
       hora_ingreso: manual_hora_ingreso,
       hora_salida: manual_hora_salida,
       motivo_contingencia: motivo_final,
+      lugar_nombre: nombre_sede_envio,
     };
 
-    if (lugar_coincidente) {
-      payload.lugar_practica_id = lugar_coincidente.id;
+    if (lugar_practica_id_envio !== null) {
+      payload.lugar_practica_id = lugar_practica_id_envio;
     }
 
     let id_real: number | null = null;
@@ -660,7 +803,9 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
         becario_id: becario_encontrado.id,
         becario_nombre: becario_encontrado.nombre,
         carrera: becario_encontrado.carrera,
-        sede_nombre: manual_sede,
+        sede_nombre: nombre_sede_envio,
+        lugar_practica_id: lugar_practica_id_envio,
+        lugar_practica_nombre_explicito: nombre_sede_envio,
         fecha: manual_fecha,
         hora_ingreso: manual_hora_ingreso,
         hora_salida: manual_hora_salida,
@@ -706,7 +851,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
         : "Acciones de Servicio";
 
     toast.success("Asistencia manual registrada", {
-      description: `${becario_encontrado.nombre}: ${horas_efectivas} hrs en ${etiqueta_actividad} (${manual_sede}). Motivo: ${motivo_final}.`,
+      description: `${becario_encontrado.nombre}: ${horas_efectivas} hrs en ${etiqueta_actividad} (${nombre_sede_envio}). Motivo: ${motivo_final}.`,
     });
     await Promise.all([invalidar(), invalidarHorasMensuales()]);
   };
@@ -876,22 +1021,40 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
   const [sedes_bd, set_sedes_bd] = useState<string[]>([]);
 
   useEffect(() => {
-    clienteApi
-      .get<any[]>("/api/lugares-practica")
+    let cancelado = false;
+    listarLugaresPractica()
       .then((res) => {
+        if (cancelado) return;
         if (Array.isArray(res) && res.length > 0) {
-          set_sedes_bd(res.map((l) => l.nombre).filter(Boolean));
-          set_lugares_practica_bd(
+          const lugares_normalizados: SedeCatalogoAsistencia[] = ordenarSedesInstitucionales(
             res
+              .filter((l) => l && l.activo !== false)
               .map((l) => ({
                 id: Number(l?.id),
                 nombre: String(l?.nombre || "").trim(),
+                direccion: l?.direccion ? String(l.direccion).trim() : undefined,
+                radio_tolerancia_m:
+                  typeof l?.radio_tolerancia_m === "number" ? l.radio_tolerancia_m : undefined,
               }))
               .filter((l) => Number.isSafeInteger(l.id) && l.id > 0 && l.nombre !== "")
           );
+          if (lugares_normalizados.length > 0) {
+            set_lugares_practica_bd(lugares_normalizados);
+            set_sedes_bd(lugares_normalizados.map((l) => l.nombre));
+            set_cargando_lugares_fallo(false);
+            return;
+          }
         }
+        set_cargando_lugares_fallo(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelado) {
+          set_cargando_lugares_fallo(true);
+        }
+      });
+    return () => {
+      cancelado = true;
+    };
   }, []);
 
   const cargarPaginaAuditoria = useCallback(
@@ -1060,10 +1223,35 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
       filtro_fecha_fin
   );
 
-  const registros = useMemo(
-    () => filtrarPorMentor(registros_locales),
-    [registros_locales, filtrarPorMentor]
-  );
+  const mapa_lugares_practica = useMemo(() => {
+    const mapa: Record<number, string> = {};
+    for (const sede of lugares_practica_bd) {
+      mapa[sede.id] = sede.nombre;
+    }
+    return mapa;
+  }, [lugares_practica_bd]);
+
+  const registros = useMemo(() => {
+    const filtrados = filtrarPorMentor(registros_locales);
+    if (lugares_practica_bd.length === 0) return filtrados;
+    return filtrados.map((registro) => {
+      if (
+        (registro.tipo_actividad || "practicas") !== "practicas" ||
+        registro.lugar_practica_nombre_explicito ||
+        !registro.lugar_practica_id
+      ) {
+        return registro;
+      }
+      const nombre_real = mapa_lugares_practica[registro.lugar_practica_id];
+      if (!nombre_real || nombre_real === registro.sede_nombre) {
+        return registro;
+      }
+      return {
+        ...registro,
+        sede_nombre: nombre_real,
+      };
+    });
+  }, [registros_locales, filtrarPorMentor, lugares_practica_bd.length, mapa_lugares_practica]);
 
   useTiempoReal({
     eventos: {
@@ -1332,7 +1520,12 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
           {es_admin_o_supervisor && (
             <Button
               size="sm"
-              onClick={() => set_modal_manual_abierto(true)}
+              onClick={() => {
+                if (manual_tipo_actividad === "practicas") {
+                  aplicarPreseleccionSedePracticas(manual_becario_id);
+                }
+                set_modal_manual_abierto(true);
+              }}
               className="h-9 px-3.5 bg-[#007BBE] hover:bg-[#035683] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
               title="Registrar Asistencia Manual (Contingencia sin megas u olvido)"
             >
@@ -2671,7 +2864,14 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
               </Label>
               <Select
                 value={String(manual_becario_id)}
-                onValueChange={(val) => set_manual_becario_id(Number(val))}
+                onValueChange={(val) => {
+                  const nuevo_id = Number(val);
+                  if (!Number.isSafeInteger(nuevo_id) || nuevo_id <= 0) return;
+                  set_manual_becario_id(nuevo_id);
+                  if (manual_tipo_actividad === "practicas") {
+                    aplicarPreseleccionSedePracticas(nuevo_id);
+                  }
+                }}
               >
                 <SelectTrigger id="manual-becario" className="h-10 text-xs rounded-xl border-[#E5E7EB] bg-white">
                   <SelectValue placeholder="Seleccione un becario" />
@@ -2701,7 +2901,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                   type="button"
                   onClick={() => {
                     set_manual_tipo_actividad("practicas");
-                    set_manual_sede(SEDES_POR_ACTIVIDAD.practicas[0]);
+                    aplicarPreseleccionSedePracticas(manual_becario_id);
                   }}
                   className={`p-2.5 rounded-xl border text-xs font-semibold text-center transition-all ${
                     manual_tipo_actividad === "practicas"
@@ -2717,6 +2917,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                   type="button"
                   onClick={() => {
                     set_manual_tipo_actividad("escuela_lideres");
+                    set_manual_lugar_practica_id(null);
                     set_manual_sede(SEDES_POR_ACTIVIDAD.escuela_lideres[0]);
                     set_manual_hora_ingreso("14:30");
                     set_manual_hora_salida("17:30");
@@ -2735,6 +2936,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                   type="button"
                   onClick={() => {
                     set_manual_tipo_actividad("acciones_servicio");
+                    set_manual_lugar_practica_id(null);
                     set_manual_sede(SEDES_POR_ACTIVIDAD.acciones_servicio[0]);
                   }}
                   className={`p-2.5 rounded-xl border text-xs font-semibold text-center transition-all ${
@@ -2751,30 +2953,83 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
 
             {/* 3. Sede / Lugar / Evento / Iglesia (Contextual) */}
             <div className="space-y-1.5">
-              <Label htmlFor="manual-sede" className="font-bold text-[#035683] text-xs">
-                {manual_tipo_actividad === "practicas"
-                  ? "Agencia Diaconía para Prácticas"
-                  : manual_tipo_actividad === "escuela_lideres"
-                  ? "Sede Central de Escuela de Líderes"
-                  : "Evento / Iglesia para Acciones de Servicio"}
+              <Label htmlFor="manual-sede" className="font-bold text-[#035683] text-xs flex items-center justify-between">
+                <span>
+                  {manual_tipo_actividad === "practicas"
+                    ? "Agencia Diaconía para Prácticas"
+                    : manual_tipo_actividad === "escuela_lideres"
+                    ? "Sede Central de Escuela de Líderes"
+                    : "Evento / Iglesia para Acciones de Servicio"}
+                </span>
+                {manual_tipo_actividad === "practicas" && sedes_practicas_disponibles.length > 0 && (
+                  <span className="text-[10px] font-mono font-normal text-muted-foreground">
+                    {sedes_practicas_disponibles.length} sedes disponibles
+                  </span>
+                )}
               </Label>
-              <Select
-                value={manual_sede}
-                onValueChange={(val: string | null) => {
-                  if (val) set_manual_sede(val);
-                }}
-              >
-                <SelectTrigger id="manual-sede" className="h-10 text-xs rounded-xl border-[#E5E7EB] bg-white">
-                  <SelectValue placeholder="Seleccione lugar / sede" />
-                </SelectTrigger>
-                <SelectContent className="bg-white border-[#E5E7EB]">
-                  {SEDES_POR_ACTIVIDAD[manual_tipo_actividad].map((sede) => (
-                    <SelectItem key={sede} value={sede} className="text-xs">
-                      {sede}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {manual_tipo_actividad === "practicas" ? (
+                <Select
+                  value={manual_lugar_practica_id !== null ? String(manual_lugar_practica_id) : ""}
+                  onValueChange={(val: string | null) => {
+                    if (!val) return;
+                    const id_sede = Number(val);
+                    const sede_encontrada = sedes_practicas_disponibles.find(
+                      (s) => s.id === id_sede
+                    );
+                    if (sede_encontrada) {
+                      set_manual_lugar_practica_id(sede_encontrada.id);
+                      set_manual_sede(sede_encontrada.nombre);
+                    }
+                  }}
+                >
+                  <SelectTrigger id="manual-sede" className="h-10 text-xs rounded-xl border-[#E5E7EB] bg-white">
+                    <SelectValue
+                      placeholder={
+                        sedes_practicas_disponibles.length === 0
+                          ? "Cargando sedes y agencias..."
+                          : "Seleccione agencia / sede de práctica"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-64 bg-white border-[#E5E7EB]">
+                    {sedes_practicas_disponibles.map((sede) => (
+                      <SelectItem
+                        key={sede.id}
+                        value={String(sede.id)}
+                        etiqueta={sede.nombre}
+                        className="text-xs py-2"
+                      >
+                        <div className="flex flex-col text-left">
+                          <span className="font-semibold text-slate-800">{sede.nombre}</span>
+                          {sede.direccion && (
+                            <span className="text-[10px] text-muted-foreground">
+                              {sede.direccion}
+                            </span>
+                          )}
+                        </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Select
+                  value={manual_sede}
+                  onValueChange={(val: string | null) => {
+                    if (val) set_manual_sede(val);
+                  }}
+                >
+                  <SelectTrigger id="manual-sede" className="h-10 text-xs rounded-xl border-[#E5E7EB] bg-white">
+                    <SelectValue placeholder="Seleccione lugar / sede" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border-[#E5E7EB]">
+                    {SEDES_POR_ACTIVIDAD[manual_tipo_actividad].map((sede) => (
+                      <SelectItem key={sede} value={sede} className="text-xs">
+                        {sede}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
 
             {/* 4. Fecha y Horarios (Ingreso / Salida) con cálculo en vivo */}
