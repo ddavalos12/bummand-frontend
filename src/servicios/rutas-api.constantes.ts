@@ -123,6 +123,12 @@ export const RUTAS_API = {
     ACADEMICA_PENDIENTES_SUPERVISOR: '/evaluaciones/academica/pendientes-supervisor',
     ACADEMICA_PENDIENTES_ADMINISTRACION: '/evaluaciones/academica/pendientes-administracion',
     ACADEMICA_SUBIR_DOCUMENTO: '/evaluaciones/academica/subir-documento',
+    ACADEMICA_ELIMINAR_DOCUMENTO: (documento_id: number) =>
+      `/evaluaciones/academica/documento/${documento_id}`,
+    ACADEMICA_REINICIAR_BECARIO: (becario_id: number, periodo_id?: number) =>
+      periodo_id
+        ? `/evaluaciones/academica/becario/${becario_id}?periodo_id=${periodo_id}`
+        : `/evaluaciones/academica/becario/${becario_id}`,
     MODULO_3_BECARIOS_ASIGNADOS: '/evaluaciones/modulo-3/becarios-asignados',
     MODULO_3_BECARIO: (becario_id: number) => `/evaluaciones/modulo-3/becario/${becario_id}`,
     RECEPTOR_MENTOR_QR: '/evaluaciones/receptor/mentor-qr',
@@ -138,6 +144,14 @@ export const RUTAS_API = {
     F03_SUBIR_DOCUMENTO_FIRMADO: '/evaluaciones/f03/subir-documento-firmado',
     F03_DOCUMENTO_FIRMADO: (becario_id: number) =>
       `/evaluaciones/f03/becario/${becario_id}/documento-firmado`,
+    F03_ELIMINAR_DOCUMENTO_FIRMADO: (becario_id: number, periodo_id?: number) =>
+      periodo_id
+        ? `/evaluaciones/f03/becario/${becario_id}/documento-firmado?periodo_id=${periodo_id}`
+        : `/evaluaciones/f03/becario/${becario_id}/documento-firmado`,
+    F03_REINICIAR_BECARIO: (becario_id: number, periodo_id?: number) =>
+      periodo_id
+        ? `/evaluaciones/f03/becario/${becario_id}?periodo_id=${periodo_id}`
+        : `/evaluaciones/f03/becario/${becario_id}`,
     PERIODOS: '/evaluaciones/periodos',
     PERIODO_POR_ID: (id: number) => `/evaluaciones/periodos/${id}`,
     PERIODO_ESTADO: (id: number) => `/evaluaciones/periodos/${id}/estado`,

@@ -30,10 +30,22 @@ import {
   Stamp,
   RotateCcw,
   AlertTriangle,
+  Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { clienteApi } from "@/lib/cliente-api";
+import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
+import { esAdministradorAutenticado } from "@/lib/filtro-mentor";
 import {
   descargarPdfFormularioF03DesdeDatos,
 } from "@/lib/generador-pdf-cliente";
@@ -50,6 +62,8 @@ import {
 
 export interface PropiedadesFormularioF03 {
   becario_id?: number;
+  evaluacion_id?: number | null;
+  periodo_id?: number;
   becario_ci?: string;
   nombre_becario_inicial?: string;
   iglesia_actual?: string;
@@ -85,6 +99,8 @@ export interface PropiedadesFormularioF03 {
     documento_firmado?: DocumentoFirmadoF03Metadata | null;
   }) => void;
   alSubirDocumentoFirmado?: (documento: DocumentoFirmadoF03Metadata) => void;
+  alEliminarDocumentoFirmado?: (becario_id: number) => void;
+  alReiniciarF03?: (becario_id: number) => void;
   alEnviarExito?: () => void;
   alCerrar?: () => void;
   alCancelar?: () => void;
@@ -100,6 +116,8 @@ export type FormularioF03Props = PropiedadesFormularioF03;
  */
 export function FormularioF03({
   becario_id,
+  evaluacion_id,
+  periodo_id,
   becario_ci,
   nombre_becario_inicial = "",
   iglesia_actual,
@@ -117,10 +135,15 @@ export function FormularioF03({
   catalogo_iglesias,
   alGuardar,
   alSubirDocumentoFirmado,
+  alEliminarDocumentoFirmado,
+  alReiniciarF03,
   alEnviarExito,
   alCerrar,
   alCancelar,
 }: PropiedadesFormularioF03) {
+  const { usuario } = usarAutenticacion();
+  const es_admin = esAdministradorAutenticado(usuario) && !es_becario;
+
   const [cargando_pdf, set_cargando_pdf] = useState(false);
   const [guardando, set_guardando] = useState(false);
   const [observando_f03, set_observando_f03] = useState(false);
@@ -132,6 +155,20 @@ export function FormularioF03({
     (datos_f03?.observacion_administracion as string) || ""
   );
   const [subiendo_firmado, set_subiendo_firmado] = useState(false);
+  const [confirmacion_eliminacion_f03, set_confirmacion_eliminacion_f03] = useState<
+    "documento_firmado" | "reiniciar_f03" | null
+  >(null);
+  const [eliminando_f03, set_eliminando_f03] = useState(false);
+  const [periodo_id_remoto, set_periodo_id_remoto] = useState<number | undefined>(periodo_id);
+  const [tiene_registro_f03_remoto, set_tiene_registro_f03_remoto] = useState<boolean>(
+    Boolean(
+      evaluacion_id ||
+        (estado_actual && estado_actual !== "pendiente") ||
+        documento_firmado_inicial?.url ||
+        archivo_pdf_inicial ||
+        (datos_f03 && Object.keys(datos_f03).length > 0)
+    )
+  );
   const [error_formulario, set_error_formulario] = useState<string | null>(null);
   const [iglesias_cargadas, set_iglesias_cargadas] = useState<
     Array<{
@@ -175,6 +212,13 @@ export function FormularioF03({
   );
   const puede_calificar = !es_becario && (!solo_lectura || Boolean(modo_revision_admin));
   const puede_subir_firmado = !(es_becario && esta_convalidado_f03);
+  const periodo_id_efectivo = periodo_id ?? periodo_id_remoto;
+  const tiene_registro_f03 = Boolean(
+    tiene_registro_f03_remoto ||
+      evaluacion_id ||
+      documento_firmado?.url ||
+      (estado_efectivo && estado_efectivo !== "pendiente")
+  );
 
   const lista_iglesias =
     catalogo_iglesias && catalogo_iglesias.length > 0
@@ -433,6 +477,12 @@ export function FormularioF03({
           const resp = await clienteApi.get<any>(`/evaluaciones/f03/becario/${becario_id}`);
           if (!activo || !resp) return;
           if (resp.estado) set_estado_remoto(String(resp.estado));
+          if (resp.periodo_id && Number(resp.periodo_id) > 0) {
+            set_periodo_id_remoto(Number(resp.periodo_id));
+          }
+          if (resp.evaluacion_id) {
+            set_tiene_registro_f03_remoto(true);
+          }
           if (resp.puntaje !== undefined && resp.puntaje !== null) {
             set_puntaje_f03(Number(resp.puntaje));
           }
@@ -840,6 +890,110 @@ export function FormularioF03({
       toast.error("Error al subir documento firmado", { description: detalle });
     } finally {
       set_subiendo_firmado(false);
+    }
+  };
+
+  const ejecutarConfirmacionEliminacionF03 = async () => {
+    if (!confirmacion_eliminacion_f03 || !es_admin || !becario_id) return;
+    set_eliminando_f03(true);
+    set_error_formulario(null);
+
+    const query_periodo = periodo_id_efectivo ? `?periodo_id=${periodo_id_efectivo}` : "";
+    const nombre_estudiante = becario_nombre || nombre_becario_inicial || "el becario";
+
+    try {
+      if (confirmacion_eliminacion_f03 === "documento_firmado") {
+        await clienteApi.delete(
+          `/evaluaciones/f03/becario/${becario_id}/documento-firmado${query_periodo}`
+        );
+
+        set_documento_firmado(null);
+        if (esta_convalidado_f03) {
+          set_estado_remoto("en_revision");
+        }
+        set_confirmacion_eliminacion_f03(null);
+
+        toast.success("Documento firmado F-03 borrado", {
+          description: `Se conservan las respuestas 1–13. ${nombre_estudiante} ya puede volver a subir el archivo firmado y sellado.`,
+        });
+
+        if (alEliminarDocumentoFirmado) {
+          alEliminarDocumentoFirmado(becario_id);
+        } else if (alGuardar) {
+          alGuardar({
+            becario_id,
+            puntaje: Number(puntaje_f03),
+            estado: estado_efectivo,
+            convalidado: esta_convalidado_f03,
+            pastor_nombre,
+            iglesia_nombre,
+            pastor_celular,
+            archivo_pdf: null,
+            documento_firmado: null,
+          });
+        }
+        if (alEnviarExito) alEnviarExito();
+      } else {
+        await clienteApi.delete(`/evaluaciones/f03/becario/${becario_id}${query_periodo}`);
+
+        set_documento_firmado(null);
+        set_estado_remoto("pendiente");
+        set_puntaje_f03(0);
+        set_observacion_vigente("");
+        set_motivo_observacion("");
+        set_mostrando_panel_observacion(false);
+        set_tiene_registro_f03_remoto(false);
+        set_frecuencia_asistencia("");
+        set_demuestra_compromiso("");
+        set_ocupa_cargo("");
+        set_cargo_actual("");
+        set_cumplimiento_cargos("");
+        set_pregunta_conviccion("");
+        set_pregunta_ejemplo("");
+        set_pregunta_capacitaciones("");
+        set_pregunta_testimonio("");
+        set_pregunta_relacion("");
+        set_pregunta_nuevos_lideres("");
+        set_pregunta_fortalezas("");
+        set_pregunta_debilidades("");
+        set_pregunta_opinion("");
+        set_declara_ci("");
+        set_declara_aceptada(false);
+        set_confirmacion_eliminacion_f03(null);
+
+        toast.success("Evaluación F-03 reiniciada por completo", {
+          description: `Se eliminó el envío F-03 y el documento firmado de ${nombre_estudiante}. Ya puede rehacerlo y subirlo desde cero.`,
+        });
+
+        if (alReiniciarF03) {
+          alReiniciarF03(becario_id);
+        } else if (alGuardar) {
+          alGuardar({
+            becario_id,
+            puntaje: 0,
+            estado: "pendiente",
+            convalidado: false,
+            pastor_nombre,
+            iglesia_nombre,
+            pastor_celular,
+            campos_formulario: {},
+            archivo_pdf: null,
+            documento_firmado: null,
+          });
+        }
+        if (alEnviarExito) alEnviarExito();
+      }
+    } catch (error) {
+      const detalle =
+        (error as { mensaje?: string; message?: string })?.mensaje ||
+        (error as { mensaje?: string; message?: string })?.message ||
+        "No se pudo completar la operación en el servidor.";
+      set_error_formulario(detalle);
+      toast.error("Error al eliminar en Módulo 01 (F-03)", {
+        description: detalle,
+      });
+    } finally {
+      set_eliminando_f03(false);
     }
   };
 
@@ -1513,24 +1667,41 @@ export function FormularioF03({
                     </p>
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    visor_archivo.abrirVisor({
-                      url: documento_firmado.url,
-                      titulo: "Formulario Pastoral F-03 Firmado y Sellado",
-                      nombre_archivo:
-                        documento_firmado.nombre || "Formulario_F03_Firmado.pdf",
-                      subtitulo: becario_nombre || nombre_becario_inicial || undefined,
-                    })
-                  }
-                  className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-bold rounded-xl bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 shrink-0 cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>Visualizar</span>
-                </Button>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      visor_archivo.abrirVisor({
+                        url: documento_firmado.url,
+                        titulo: "Formulario Pastoral F-03 Firmado y Sellado",
+                        nombre_archivo:
+                          documento_firmado.nombre || "Formulario_F03_Firmado.pdf",
+                        subtitulo: becario_nombre || nombre_becario_inicial || undefined,
+                      })
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-bold rounded-xl bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 shrink-0 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Visualizar</span>
+                  </Button>
+
+                  {es_admin && becario_id && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={eliminando_f03 || guardando || observando_f03}
+                      onClick={() => set_confirmacion_eliminacion_f03("documento_firmado")}
+                      title="Borrar únicamente el archivo firmado para que el becario vuelva a subirlo (conserva las respuestas 1–13)"
+                      className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-bold rounded-xl bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                      <span>Borrar documento firmado</span>
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1666,11 +1837,25 @@ export function FormularioF03({
             />
           )}
 
+          {es_admin && modo_revision_admin && tiene_registro_f03 && becario_id && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={guardando || cargando_pdf || observando_f03 || eliminando_f03}
+              onClick={() => set_confirmacion_eliminacion_f03("reiniciar_f03")}
+              className="h-9 sm:h-10 px-3.5 sm:px-4 border-rose-300 text-rose-700 bg-white hover:bg-rose-50 font-bold rounded-xl text-xs gap-1.5 cursor-pointer whitespace-nowrap"
+              title="Eliminar el documento firmado y reiniciar toda la evaluación F-03 para que el becario la llene desde cero"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <span>Reiniciar F-03</span>
+            </Button>
+          )}
+
           {puede_calificar && modo_revision_admin && (
             <Button
               type="button"
               variant="outline"
-              disabled={guardando || cargando_pdf || observando_f03}
+              disabled={guardando || cargando_pdf || observando_f03 || eliminando_f03}
               onClick={() => set_mostrando_panel_observacion((prev) => !prev)}
               className="h-9 sm:h-10 px-3.5 sm:px-4 border-rose-300 text-rose-700 bg-rose-50/70 hover:bg-rose-100 font-bold rounded-xl text-xs gap-1.5 cursor-pointer whitespace-nowrap"
               title="Observar y devolver el Formulario F-03 al becario si falta firma o sello en el PDF adjunto"
@@ -1730,6 +1915,71 @@ export function FormularioF03({
         </div>
       </div>
       <ModalVisorArchivoEstandar {...visor_archivo.modal_props} />
+
+      {/* Diálogo de Confirmación para Borrar PDF Firmado o Reiniciar F-03 (Solo Admin) */}
+      <AlertDialog
+        open={confirmacion_eliminacion_f03 !== null}
+        onOpenChange={(abierto) => {
+          if (!abierto && !eliminando_f03) {
+            set_confirmacion_eliminacion_f03(null);
+          }
+        }}
+      >
+        <AlertDialogContent className="z-[70]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-rose-700">
+              <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>
+                {confirmacion_eliminacion_f03 === "documento_firmado"
+                  ? "¿Borrar documento firmado del F-03?"
+                  : "¿Reiniciar Evaluación F-03 por completo?"}
+              </span>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmacion_eliminacion_f03 === "documento_firmado" ? (
+                <>
+                  Se eliminará únicamente el PDF o foto firmado de{" "}
+                  <strong>{becario_nombre || nombre_becario_inicial || "este becario"}</strong> en
+                  la base de datos y en la nube. Las respuestas de las preguntas 1 a 13 se
+                  conservarán intactas y el becario quedará habilitado para volver a subir el
+                  documento firmado y sellado.
+                </>
+              ) : (
+                <>
+                  Se eliminará el documento firmado y se reiniciará por completo la evaluación de
+                  iglesia F-03 (respuestas 1–13 y puntaje) de{" "}
+                  <strong>{becario_nombre || nombre_becario_inicial || "este becario"}</strong> en
+                  este periodo. El becario podrá volver a llenarla y subir el archivo firmado desde
+                  cero.
+                </>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={eliminando_f03}>Cancelar</AlertDialogCancel>
+            <Button
+              type="button"
+              disabled={eliminando_f03}
+              onClick={ejecutarConfirmacionEliminacionF03}
+              className="h-10 px-4 rounded-xl font-semibold text-xs bg-rose-600 hover:bg-rose-700 text-white shadow-sm gap-1.5 cursor-pointer"
+            >
+              {eliminando_f03 ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {eliminando_f03
+                  ? "Procesando..."
+                  : confirmacion_eliminacion_f03 === "documento_firmado"
+                  ? "Sí, borrar documento"
+                  : "Sí, reiniciar F-03"}
+              </span>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   );
 }

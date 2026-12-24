@@ -294,6 +294,23 @@ export async function subirDocumentoAcademico(
   );
 }
 
+export async function eliminarDocumentoAcademico(
+  documento_id: number
+): Promise<{ mensaje?: string; exito?: boolean }> {
+  return clienteApi.delete<{ mensaje?: string; exito?: boolean }>(
+    RUTAS_API.EVALUACIONES.ACADEMICA_ELIMINAR_DOCUMENTO(documento_id)
+  );
+}
+
+export async function reiniciarEvaluacionAcademicaBecario(
+  becario_id: number,
+  periodo_id?: number
+): Promise<{ mensaje?: string; exito?: boolean }> {
+  return clienteApi.delete<{ mensaje?: string; exito?: boolean }>(
+    RUTAS_API.EVALUACIONES.ACADEMICA_REINICIAR_BECARIO(becario_id, periodo_id)
+  );
+}
+
 // ==========================================
 // Rúbrica Mentor / Prácticas (Módulo 3)
 // ==========================================
@@ -516,6 +533,24 @@ export async function obtenerDocumentoFirmadoF03(
   documento_firmado: DocumentoFirmadoF03Metadata | null;
 }> {
   return clienteApi.get(RUTAS_API.EVALUACIONES.F03_DOCUMENTO_FIRMADO(becario_id));
+}
+
+export async function eliminarDocumentoFirmadoF03(
+  becario_id: number,
+  periodo_id?: number
+): Promise<{ mensaje?: string; exito?: boolean }> {
+  return clienteApi.delete<{ mensaje?: string; exito?: boolean }>(
+    RUTAS_API.EVALUACIONES.F03_ELIMINAR_DOCUMENTO_FIRMADO(becario_id, periodo_id)
+  );
+}
+
+export async function reiniciarEvaluacionF03Becario(
+  becario_id: number,
+  periodo_id?: number
+): Promise<{ mensaje?: string; exito?: boolean }> {
+  return clienteApi.delete<{ mensaje?: string; exito?: boolean }>(
+    RUTAS_API.EVALUACIONES.F03_REINICIAR_BECARIO(becario_id, periodo_id)
+  );
 }
 
 // ==========================================

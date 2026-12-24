@@ -78,6 +78,15 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
 import {
   esAdministradorAutenticado,
@@ -526,6 +535,7 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
   // ==============================================================
   interface BecarioF03Item {
     becario_id: number;
+    periodo_id?: number | null;
     nombre: string;
     ci: string;
     evaluacion_id?: number | null;
@@ -565,6 +575,11 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
   const [cargando_nomina_f03, set_cargando_nomina_f03] = useState<boolean>(true);
   const [busqueda_f03, set_busqueda_f03] = useState<string>("");
   const [aprobando_f03_id, set_aprobando_f03_id] = useState<number | null>(null);
+  const [confirmacion_f03_tabla, set_confirmacion_f03_tabla] = useState<{
+    modo: "documento_firmado" | "reiniciar_f03";
+    item: BecarioF03Item;
+  } | null>(null);
+  const [eliminando_f03_tabla, set_eliminando_f03_tabla] = useState<boolean>(false);
 
   const [iglesias, set_iglesias] = useState<IglesiaItem[]>([]);
   const [cargando_iglesias, set_cargando_iglesias] = useState<boolean>(true);
@@ -699,6 +714,43 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
       toast.error("No se pudo convalidar la evaluación F-03 en el servidor.");
     } finally {
       set_aprobando_f03_id(null);
+    }
+  };
+
+  const confirmarEliminacionF03Tabla = async () => {
+    if (!confirmacion_f03_tabla || !es_admin) return;
+    set_eliminando_f03_tabla(true);
+    const { modo, item } = confirmacion_f03_tabla;
+    const query_periodo = item.periodo_id ? `?periodo_id=${item.periodo_id}` : "";
+
+    try {
+      if (modo === "documento_firmado") {
+        await clienteApi.delete(
+          `/evaluaciones/f03/becario/${item.becario_id}/documento-firmado${query_periodo}`
+        );
+        toast.success("Documento firmado F-03 borrado", {
+          description: `Se conservan las respuestas 1–13. ${item.nombre} ya puede volver a subir el archivo firmado y sellado.`,
+        });
+      } else {
+        await clienteApi.delete(`/evaluaciones/f03/becario/${item.becario_id}${query_periodo}`);
+        toast.success("Evaluación F-03 reiniciada desde cero", {
+          description: `Se eliminó el envío F-03 y el PDF firmado de ${item.nombre}. El becario ya puede volver a llenarla y subirla.`,
+        });
+      }
+
+      set_confirmacion_f03_tabla(null);
+      await cargarNominaF03();
+      void cargarConsolidado();
+    } catch (error) {
+      const detalle =
+        (error as { mensaje?: string; message?: string })?.mensaje ||
+        (error as { mensaje?: string; message?: string })?.message ||
+        "No se pudo completar la operación en el servidor.";
+      toast.error("Error al modificar Evaluación F-03", {
+        description: detalle,
+      });
+    } finally {
+      set_eliminando_f03_tabla(false);
     }
   };
 
@@ -1310,6 +1362,14 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                         !esta_observado &&
                         item.evaluacion_id !== null &&
                         item.evaluacion_id !== undefined;
+                      const tiene_documento_firmado = Boolean(
+                        item.documento_firmado?.url || item.archivo_pdf
+                      );
+                      const tiene_envio_f03 =
+                        esta_convalidado ||
+                        esta_observado ||
+                        esEnRevision ||
+                        tiene_documento_firmado;
                       return (
                         <TableRow key={item.becario_id} className="text-xs hover:bg-slate-50/80 border-b border-slate-100">
                           <TableCell className="text-center font-mono font-bold text-slate-500">{index + 1}</TableCell>
@@ -1388,36 +1448,76 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                             {item.puntaje !== null && item.puntaje !== undefined ? `${Number(item.puntaje).toFixed(1)} pts` : "-"}
                           </TableCell>
                           <TableCell className="text-right">
-                            <BotonesAccionEvaluacion
-                              estado={
-                                esta_convalidado
-                                  ? "completado"
-                                  : esta_observado
-                                  ? "observado"
-                                  : "pendiente"
-                              }
-                              alRevisar={() => {
-                                set_becario_f03_seleccionado(item);
-                                set_modal_evaluar_f03_abierto(true);
-                              }}
-                              titulo_revisar="Revisar respuestas del formulario pastoral F-03 y ajustar puntaje"
-                              texto_pendiente="Aprobar"
-                              titulo_pendiente="Aprobar y convalidar evaluación F-03"
-                              alEjecutarPendiente={() => aprobarDirectamenteF03(item)}
-                              texto_completado="Aprobado"
-                              titulo_completado="Evaluación convalidada — clic para revisar o re-evaluar"
-                              alHacerClicCompletado={() => {
-                                set_becario_f03_seleccionado(item);
-                                set_modal_evaluar_f03_abierto(true);
-                              }}
-                              texto_observado="Observado"
-                              titulo_observado="F-03 observado — clic para revisar o aprobar"
-                              alHacerClicObservado={() => {
-                                set_becario_f03_seleccionado(item);
-                                set_modal_evaluar_f03_abierto(true);
-                              }}
-                              cargando={aprobando_f03_id === item.becario_id}
-                            />
+                            <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                              <BotonesAccionEvaluacion
+                                estado={
+                                  esta_convalidado
+                                    ? "completado"
+                                    : esta_observado
+                                    ? "observado"
+                                    : "pendiente"
+                                }
+                                alRevisar={() => {
+                                  set_becario_f03_seleccionado(item);
+                                  set_modal_evaluar_f03_abierto(true);
+                                }}
+                                titulo_revisar="Revisar respuestas del formulario pastoral F-03 y ajustar puntaje"
+                                texto_pendiente="Aprobar"
+                                titulo_pendiente="Aprobar y convalidar evaluación F-03"
+                                alEjecutarPendiente={() => aprobarDirectamenteF03(item)}
+                                texto_completado="Aprobado"
+                                titulo_completado="Evaluación convalidada — clic para revisar o re-evaluar"
+                                alHacerClicCompletado={() => {
+                                  set_becario_f03_seleccionado(item);
+                                  set_modal_evaluar_f03_abierto(true);
+                                }}
+                                texto_observado="Observado"
+                                titulo_observado="F-03 observado — clic para revisar o aprobar"
+                                alHacerClicObservado={() => {
+                                  set_becario_f03_seleccionado(item);
+                                  set_modal_evaluar_f03_abierto(true);
+                                }}
+                                cargando={aprobando_f03_id === item.becario_id}
+                              />
+
+                              {es_admin && tiene_documento_firmado && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    set_confirmacion_f03_tabla({
+                                      modo: "documento_firmado",
+                                      item,
+                                    })
+                                  }
+                                  title="Borrar únicamente el PDF/foto firmado del F-03 para que el becario vuelva a subirlo (conserva las respuestas 1–13)"
+                                  className="h-8 px-2.5 border-rose-300 text-rose-700 bg-white hover:bg-rose-50 rounded-full text-[11px] font-bold gap-1 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Trash2 className="w-3 h-3 text-rose-600 shrink-0" />
+                                  <span>Borrar PDF</span>
+                                </Button>
+                              )}
+
+                              {es_admin && tiene_envio_f03 && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    set_confirmacion_f03_tabla({
+                                      modo: "reiniciar_f03",
+                                      item,
+                                    })
+                                  }
+                                  title="Eliminar el documento firmado y reiniciar por completo el envío F-03 del becario desde cero"
+                                  className="h-8 px-2.5 border-rose-300 text-rose-700 bg-rose-50/70 hover:bg-rose-100 rounded-full text-[11px] font-bold gap-1 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Trash2 className="w-3 h-3 text-rose-600 shrink-0" />
+                                  <span>Reiniciar F-03</span>
+                                </Button>
+                              )}
+                            </div>
                           </TableCell>
                         </TableRow>
                       );
@@ -1538,6 +1638,8 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                   <FormularioF03
                     key={becario_f03_seleccionado.becario_id}
                     becario_id={becario_f03_seleccionado.becario_id}
+                    evaluacion_id={becario_f03_seleccionado.evaluacion_id ?? null}
+                    periodo_id={becario_f03_seleccionado.periodo_id ?? undefined}
                     becario_ci={becario_f03_seleccionado.ci}
                     nombre_becario_inicial={becario_f03_seleccionado.nombre}
                     iglesia_actual={becario_f03_seleccionado.iglesia_nombre || undefined}
@@ -1578,6 +1680,27 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                         )
                       );
                     }}
+                    alEliminarDocumentoFirmado={(id_becario) => {
+                      set_becario_f03_seleccionado((prev) =>
+                        prev && prev.becario_id === id_becario
+                          ? { ...prev, archivo_pdf: null, documento_firmado: null }
+                          : prev
+                      );
+                      set_nomina_f03((prev) =>
+                        prev.map((b) =>
+                          b.becario_id === id_becario
+                            ? { ...b, archivo_pdf: null, documento_firmado: null }
+                            : b
+                        )
+                      );
+                      void cargarNominaF03();
+                    }}
+                    alReiniciarF03={() => {
+                      set_modal_evaluar_f03_abierto(false);
+                      set_becario_f03_seleccionado(null);
+                      void cargarNominaF03();
+                      void cargarConsolidado();
+                    }}
                     alGuardar={(res) => {
                       const es_convalidado_nuevo =
                         res.convalidado !== undefined
@@ -1604,6 +1727,12 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                                 iglesia_nombre: res.iglesia_nombre ?? b.iglesia_nombre,
                                 pastor_celular: res.pastor_celular ?? b.pastor_celular,
                                 campos_formulario: res.campos_formulario ?? b.campos_formulario,
+                                archivo_pdf:
+                                  res.archivo_pdf !== undefined ? res.archivo_pdf : b.archivo_pdf,
+                                documento_firmado:
+                                  res.documento_firmado !== undefined
+                                    ? res.documento_firmado
+                                    : b.documento_firmado,
                               }
                             : b
                         )
@@ -1961,6 +2090,15 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
               }}
               alCargarConteoDocumentos={(conteo) => {
                 set_conteo_documentos_academicos_api(conteo);
+              }}
+              alCambiarDocumentos={(becario_id_afectado) => {
+                if (becario_id_afectado) {
+                  set_documentos_academicos((prev) =>
+                    prev.filter((d) => d.becario_id !== becario_id_afectado)
+                  );
+                }
+                void cargarConteoDocumentosAcademicos();
+                void cargarConsolidado();
               }}
               alConvalidarOficial={(evaluacion_id) => {
                 toast.success("Calificaciones asentadas en Matriz 360 y Sábana Semestral.");
@@ -2712,6 +2850,69 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Diálogo de Confirmación para Borrar PDF Firmado o Reiniciar F-03 desde Tabla (Solo Admin) */}
+      <AlertDialog
+        open={confirmacion_f03_tabla !== null}
+        onOpenChange={(abierto) => {
+          if (!abierto && !eliminando_f03_tabla) {
+            set_confirmacion_f03_tabla(null);
+          }
+        }}
+      >
+        <AlertDialogContent className="z-[70]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-rose-700">
+              <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>
+                {confirmacion_f03_tabla?.modo === "documento_firmado"
+                  ? "¿Borrar PDF firmado del F-03?"
+                  : "¿Reiniciar Evaluación F-03 desde cero?"}
+              </span>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmacion_f03_tabla?.modo === "documento_firmado" ? (
+                <>
+                  Se eliminará únicamente el PDF o foto firmado del F-03 de{" "}
+                  <strong>{confirmacion_f03_tabla.item.nombre}</strong> en la base de datos y en la
+                  nube. Las respuestas 1–13 se conservarán intactas y el becario quedará habilitado
+                  para volver a subir el documento firmado y sellado.
+                </>
+              ) : confirmacion_f03_tabla ? (
+                <>
+                  Se eliminará el documento firmado y se reiniciará por completo la evaluación de
+                  iglesia F-03 (respuestas 1–13 y puntaje) de{" "}
+                  <strong>{confirmacion_f03_tabla.item.nombre}</strong> en este periodo para que
+                  pueda llenarla y subirla desde cero.
+                </>
+              ) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={eliminando_f03_tabla}>Cancelar</AlertDialogCancel>
+            <Button
+              type="button"
+              disabled={eliminando_f03_tabla}
+              onClick={confirmarEliminacionF03Tabla}
+              className="h-10 px-4 rounded-xl font-semibold text-xs bg-rose-600 hover:bg-rose-700 text-white shadow-sm gap-1.5 cursor-pointer"
+            >
+              {eliminando_f03_tabla ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {eliminando_f03_tabla
+                  ? "Procesando..."
+                  : confirmacion_f03_tabla?.modo === "documento_firmado"
+                  ? "Sí, borrar PDF"
+                  : "Sí, reiniciar F-03"}
+              </span>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Visor Estándar Unificado de Archivos */}
       <ModalVisorArchivoEstandar {...visor_archivo.modal_props} />

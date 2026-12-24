@@ -14,6 +14,7 @@ import {
   Edit3,
   Loader2,
   RotateCcw,
+  Trash2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -38,14 +39,37 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { clienteApi } from "@/lib/cliente-api";
 import { extraerNombreArchivoDeUrl } from "@/lib/archivos";
 import { useTiempoReal } from "@/hooks/use-tiempo-real";
+import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
+import { esAdministradorAutenticado } from "@/lib/filtro-mentor";
+
+export interface DocumentoAcademicoRef {
+  id?: number;
+  documento_id?: number;
+  tipo_documento?: string;
+  tipo?: string;
+  url_archivo?: string;
+  url?: string;
+  nombre_archivo?: string;
+  nombre?: string;
+}
 
 export interface ItemConvalidacionAdmin {
   evaluacion_id: number;
   becario_id: number;
+  periodo_id?: number;
   nombre: string;
   ci: string;
   carrera: string;
@@ -58,6 +82,10 @@ export interface ItemConvalidacionAdmin {
   hubo_edicion_supervisor: boolean;
   hubo_edicion_administracion: boolean;
   periodo_nombre?: string;
+  record_academico_id?: number | null;
+  historial_academico_id?: number | null;
+  kardex_id?: number | null;
+  documentos?: DocumentoAcademicoRef[];
   record_academico_nombre?: string;
   record_academico_url?: string;
   historial_academico_nombre?: string;
@@ -77,6 +105,133 @@ export interface BandejaConvalidacionAdministracionProps {
   alAbrirVisor: (titulo: string, nombre_archivo: string, url: string) => void;
   alConvalidarOficial?: (evaluacion_id: number) => void;
   alCargarConteoDocumentos?: (conteo: number) => void;
+  alCambiarDocumentos?: (becario_id?: number) => void;
+}
+
+type SolicitudEliminacionAcademica =
+  | {
+      modo: "documento";
+      tipo_documento: "record" | "historial";
+      etiqueta_documento: string;
+      item: ItemConvalidacionAdmin;
+    }
+  | {
+      modo: "envio";
+      item: ItemConvalidacionAdmin;
+    };
+
+function normalizarIdPositivo(valor: unknown): number | null {
+  const numero = Number(valor);
+  return Number.isInteger(numero) && numero > 0 ? numero : null;
+}
+
+function extraerDocumentoIdDesdeLista(
+  documentos: unknown,
+  tipo: "record" | "historial"
+): number | null {
+  if (!Array.isArray(documentos)) return null;
+  const tipos_objetivo =
+    tipo === "record"
+      ? ["kardex", "record_academico", "record"]
+      : ["programacion_nueva", "historial_academico", "historial"];
+
+  for (const doc of documentos) {
+    if (!doc || typeof doc !== "object") continue;
+    const tipo_doc = String(
+      (doc as DocumentoAcademicoRef).tipo_documento ||
+        (doc as DocumentoAcademicoRef).tipo ||
+        ""
+    )
+      .toLowerCase()
+      .trim();
+    if (tipos_objetivo.includes(tipo_doc)) {
+      const id_doc = normalizarIdPositivo(
+        (doc as DocumentoAcademicoRef).id ?? (doc as DocumentoAcademicoRef).documento_id
+      );
+      if (id_doc) return id_doc;
+    }
+  }
+  return null;
+}
+
+function extraerDocumentoIdAcademico(
+  origen: any,
+  tipo: "record" | "historial"
+): number | null {
+  if (!origen || typeof origen !== "object") return null;
+  const datos_form = (origen.datos_formulario || {}) as Record<string, any>;
+  const docs_form = datos_form.documentos;
+  const docs_raiz = origen.documentos;
+
+  const candidatos =
+    tipo === "record"
+      ? [
+          origen.record_academico_documento_id,
+          origen.record_academico_id,
+          origen.kardex_id,
+          origen.documento_record_id,
+          origen.documento_kardex_id,
+          datos_form.record_academico_documento_id,
+          datos_form.record_academico_id,
+          datos_form.kardex_id,
+          typeof datos_form.record_academico === "object"
+            ? datos_form.record_academico?.id ?? datos_form.record_academico?.documento_id
+            : null,
+          typeof datos_form.kardex === "object"
+            ? datos_form.kardex?.id ?? datos_form.kardex?.documento_id
+            : null,
+          !Array.isArray(docs_form)
+            ? docs_form?.kardex?.id ??
+              docs_form?.kardex?.documento_id ??
+              docs_form?.record_academico?.id ??
+              docs_form?.record_academico?.documento_id
+            : null,
+          !Array.isArray(docs_raiz)
+            ? docs_raiz?.kardex?.id ??
+              docs_raiz?.kardex?.documento_id ??
+              docs_raiz?.record_academico?.id ??
+              docs_raiz?.record_academico?.documento_id
+            : null,
+        ]
+      : [
+          origen.historial_academico_documento_id,
+          origen.historial_academico_id,
+          origen.programacion_id,
+          origen.programacion_nueva_id,
+          origen.documento_historial_id,
+          datos_form.historial_academico_documento_id,
+          datos_form.historial_academico_id,
+          datos_form.programacion_id,
+          datos_form.programacion_nueva_id,
+          typeof datos_form.historial_academico === "object"
+            ? datos_form.historial_academico?.id ?? datos_form.historial_academico?.documento_id
+            : null,
+          typeof datos_form.programacion_nueva === "object"
+            ? datos_form.programacion_nueva?.id ?? datos_form.programacion_nueva?.documento_id
+            : null,
+          !Array.isArray(docs_form)
+            ? docs_form?.programacion_nueva?.id ??
+              docs_form?.programacion_nueva?.documento_id ??
+              docs_form?.historial_academico?.id ??
+              docs_form?.historial_academico?.documento_id
+            : null,
+          !Array.isArray(docs_raiz)
+            ? docs_raiz?.programacion_nueva?.id ??
+              docs_raiz?.programacion_nueva?.documento_id ??
+              docs_raiz?.historial_academico?.id ??
+              docs_raiz?.historial_academico?.documento_id
+            : null,
+        ];
+
+  for (const candidato of candidatos) {
+    const id_valido = normalizarIdPositivo(candidato);
+    if (id_valido) return id_valido;
+  }
+
+  return (
+    extraerDocumentoIdDesdeLista(docs_raiz, tipo) ??
+    extraerDocumentoIdDesdeLista(docs_form, tipo)
+  );
 }
 
 function calcularPuntajeAcademicoOficial(
@@ -139,7 +294,11 @@ export function BandejaConvalidacionAdministracion({
   alAbrirVisor,
   alConvalidarOficial,
   alCargarConteoDocumentos,
+  alCambiarDocumentos,
 }: BandejaConvalidacionAdministracionProps) {
+  const { usuario } = usarAutenticacion();
+  const es_admin = esAdministradorAutenticado(usuario);
+
   const [registros, set_registros] = useState<ItemConvalidacionAdmin[]>([]);
   const [filtro_estado, set_filtro_estado] = useState<
     "todos" | "pendientes" | "pre_evaluado" | "en_revision" | "completado" | "observado"
@@ -155,6 +314,10 @@ export function BandejaConvalidacionAdministracion({
   const [error_modal_revision, set_error_modal_revision] = useState<string | null>(null);
   const [enfocar_observacion, set_enfocar_observacion] = useState<boolean>(false);
   const [procesando_modal, set_procesando_modal] = useState<"convalidar" | "observar" | null>(null);
+
+  const [solicitud_eliminacion, set_solicitud_eliminacion] =
+    useState<SolicitudEliminacionAcademica | null>(null);
+  const [eliminando_academica, set_eliminando_academica] = useState<boolean>(false);
 
   const cargarPendientesAdministracion = useCallback(async () => {
     try {
@@ -237,9 +400,19 @@ export function BandejaConvalidacionAdministracion({
               ? extraerNombreArchivoDeUrl(historial_url, "Historial_Academico.pdf")
               : "");
 
+          const record_id = extraerDocumentoIdAcademico(ev, "record");
+          const historial_id = extraerDocumentoIdAcademico(ev, "historial");
+          const periodo_id_resuelto = normalizarIdPositivo(ev.periodo_id ?? per.id) ?? undefined;
+          const documentos_lista: DocumentoAcademicoRef[] | undefined = Array.isArray(ev.documentos)
+            ? ev.documentos
+            : Array.isArray(datos_form.documentos)
+            ? datos_form.documentos
+            : undefined;
+
           return {
             evaluacion_id: Number(ev.id ?? idx + 1),
             becario_id: Number(ev.becario_id ?? bec.id ?? 0),
+            periodo_id: periodo_id_resuelto,
             nombre:
               bec.nombre_completo ||
               datos_form.nombre_becario ||
@@ -255,6 +428,10 @@ export function BandejaConvalidacionAdministracion({
             hubo_edicion_supervisor: Boolean(datos_form.hubo_edicion_supervisor),
             hubo_edicion_administracion: Boolean(datos_form.hubo_edicion_administracion),
             periodo_nombre: per.nombre || "",
+            record_academico_id: record_id,
+            historial_academico_id: historial_id,
+            kardex_id: record_id,
+            documentos: documentos_lista,
             record_academico_nombre: record_nombre,
             record_academico_url: record_url,
             historial_academico_nombre: historial_nombre,
@@ -451,6 +628,118 @@ export function BandejaConvalidacionAdministracion({
       );
     } finally {
       set_procesando_modal(null);
+    }
+  };
+
+  const resolverDocumentoIdParaEliminar = async (
+    item: ItemConvalidacionAdmin,
+    tipo_documento: "record" | "historial"
+  ): Promise<number | null> => {
+    const id_directo =
+      tipo_documento === "record"
+        ? normalizarIdPositivo(item.record_academico_id ?? item.kardex_id)
+        : normalizarIdPositivo(item.historial_academico_id);
+    if (id_directo) return id_directo;
+
+    const id_desde_lista = extraerDocumentoIdDesdeLista(item.documentos, tipo_documento);
+    if (id_desde_lista) return id_desde_lista;
+
+    try {
+      const periodo_consulta = item.periodo_id || 2;
+      const detalle = await clienteApi.get<any>(
+        `/evaluaciones/academica/becario/${item.becario_id}/periodo/${periodo_consulta}`
+      );
+      return (
+        extraerDocumentoIdDesdeLista(detalle?.documentos, tipo_documento) ??
+        extraerDocumentoIdAcademico(detalle?.evaluacion, tipo_documento) ??
+        extraerDocumentoIdAcademico(detalle, tipo_documento)
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  const ejecutarConfirmacionEliminacion = async () => {
+    if (!solicitud_eliminacion || !es_admin) return;
+    set_eliminando_academica(true);
+
+    try {
+      if (solicitud_eliminacion.modo === "documento") {
+        const { item, tipo_documento, etiqueta_documento } = solicitud_eliminacion;
+        const documento_id = await resolverDocumentoIdParaEliminar(item, tipo_documento);
+
+        if (!documento_id) {
+          toast.error(`No se encontró el identificador del ${etiqueta_documento}`, {
+            description:
+              'El archivo puede pertenecer a un registro anterior sin ID individual. Usa "Eliminar envío" para reiniciar el expediente académico completo.',
+          });
+          set_solicitud_eliminacion(null);
+          return;
+        }
+
+        await clienteApi.delete(`/evaluaciones/academica/documento/${documento_id}`);
+
+        if (item_en_revision?.evaluacion_id === item.evaluacion_id) {
+          set_item_en_revision((prev) =>
+            prev
+              ? tipo_documento === "record"
+                ? {
+                    ...prev,
+                    record_academico_id: null,
+                    kardex_id: null,
+                    record_academico_url: "",
+                    record_academico_nombre: "",
+                    kardex_url: "",
+                    kardex_nombre: "",
+                  }
+                : {
+                    ...prev,
+                    historial_academico_id: null,
+                    historial_academico_url: "",
+                    historial_academico_nombre: "",
+                  }
+              : prev
+          );
+        }
+
+        toast.success(`${etiqueta_documento} borrado exitosamente`, {
+          description: `${item.nombre} quedó habilitado para volver a subir su ${etiqueta_documento}.`,
+        });
+
+        set_solicitud_eliminacion(null);
+        await cargarPendientesAdministracion();
+        alCambiarDocumentos?.(item.becario_id);
+      } else {
+        const { item } = solicitud_eliminacion;
+        const ruta_reinicio = item.periodo_id
+          ? `/evaluaciones/academica/becario/${item.becario_id}?periodo_id=${item.periodo_id}`
+          : `/evaluaciones/academica/becario/${item.becario_id}`;
+
+        await clienteApi.delete(ruta_reinicio);
+
+        if (item_en_revision?.becario_id === item.becario_id) {
+          set_modal_revision_abierto(false);
+          set_item_en_revision(null);
+        }
+
+        toast.success("Envío académico eliminado y reiniciado", {
+          description: `Se eliminaron los documentos de ${item.nombre} y se reinició su Módulo 02 para que vuelva a subir todo.`,
+        });
+
+        set_solicitud_eliminacion(null);
+        await cargarPendientesAdministracion();
+        alCambiarDocumentos?.(item.becario_id);
+      }
+    } catch (error) {
+      const detalle =
+        (error as { mensaje?: string; message?: string })?.mensaje ||
+        (error as { mensaje?: string; message?: string })?.message ||
+        "No se pudo completar la eliminación en el servidor.";
+      toast.error("Error al eliminar en Módulo 02", {
+        description: detalle,
+      });
+    } finally {
+      set_eliminando_academica(false);
     }
   };
 
@@ -742,23 +1031,43 @@ export function BandejaConvalidacionAdministracion({
                       </TableCell>
 
                       <TableCell className="text-center">
-                        <div className="flex items-center justify-center gap-1.5 flex-wrap max-w-[260px] mx-auto">
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap max-w-[300px] mx-auto">
                           {url_record ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                alAbrirVisor(
-                                  `Récord Académico - ${item.nombre}`,
-                                  nombre_record || "Record_Academico.pdf",
-                                  url_record
-                                )
-                              }
-                              className="inline-flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
-                              title="Visualizar Récord Académico Semestral"
-                            >
-                              <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                              <span>Récord Académico</span>
-                            </button>
+                            <div className="inline-flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  alAbrirVisor(
+                                    `Récord Académico - ${item.nombre}`,
+                                    nombre_record || "Record_Academico.pdf",
+                                    url_record
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                                title="Visualizar Récord Académico Semestral"
+                              >
+                                <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                <span>Récord Académico</span>
+                              </button>
+                              {es_admin && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    set_solicitud_eliminacion({
+                                      modo: "documento",
+                                      tipo_documento: "record",
+                                      etiqueta_documento: "Récord Académico",
+                                      item,
+                                    })
+                                  }
+                                  title="Borrar Récord Académico para que el becario vuelva a subirlo"
+                                  aria-label={`Borrar Récord Académico de ${item.nombre}`}
+                                  className="inline-flex items-center justify-center h-7 w-7 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           ) : (
                             <Badge
                               variant="outline"
@@ -769,21 +1078,41 @@ export function BandejaConvalidacionAdministracion({
                           )}
 
                           {url_historial ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                alAbrirVisor(
-                                  `Historial Académico - ${item.nombre}`,
-                                  nombre_historial || "Historial_Academico.pdf",
-                                  url_historial
-                                )
-                              }
-                              className="inline-flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
-                              title="Visualizar Historial Académico Consolidado"
-                            >
-                              <BookOpen className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              <span>Historial Académico</span>
-                            </button>
+                            <div className="inline-flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  alAbrirVisor(
+                                    `Historial Académico - ${item.nombre}`,
+                                    nombre_historial || "Historial_Academico.pdf",
+                                    url_historial
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                                title="Visualizar Historial Académico Consolidado"
+                              >
+                                <BookOpen className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span>Historial Académico</span>
+                              </button>
+                              {es_admin && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    set_solicitud_eliminacion({
+                                      modo: "documento",
+                                      tipo_documento: "historial",
+                                      etiqueta_documento: "Historial Académico",
+                                      item,
+                                    })
+                                  }
+                                  title="Borrar Historial Académico para que el becario vuelva a subirlo"
+                                  aria-label={`Borrar Historial Académico de ${item.nombre}`}
+                                  className="inline-flex items-center justify-center h-7 w-7 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           ) : (
                             <Badge
                               variant="outline"
@@ -931,6 +1260,25 @@ export function BandejaConvalidacionAdministracion({
                               </Button>
                             </>
                           )}
+
+                          {es_admin && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                set_solicitud_eliminacion({
+                                  modo: "envio",
+                                  item,
+                                })
+                              }
+                              title="Eliminar documentos y reiniciar evaluación académica para que el becario vuelva a subir todo"
+                              className="h-8 px-3 border-rose-300 text-rose-700 bg-rose-50/70 hover:bg-rose-100 rounded-full text-[11px] font-bold gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              <Trash2 className="w-3 h-3 text-rose-600 shrink-0" />
+                              <span>Eliminar envío</span>
+                            </Button>
+                          )}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -990,22 +1338,42 @@ export function BandejaConvalidacionAdministracion({
                 </Label>
                 <div className="flex flex-wrap items-center gap-2">
                   {item_en_revision.record_academico_url || item_en_revision.kardex_url ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        alAbrirVisor(
-                          `Récord Académico - ${item_en_revision.nombre}`,
-                          item_en_revision.record_academico_nombre ||
-                            item_en_revision.kardex_nombre ||
-                            "Record_Academico.pdf",
-                          item_en_revision.record_academico_url || item_en_revision.kardex_url
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-full transition-colors cursor-pointer"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-rose-600" />
-                      <span>Récord Académico</span>
-                    </button>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          alAbrirVisor(
+                            `Récord Académico - ${item_en_revision.nombre}`,
+                            item_en_revision.record_academico_nombre ||
+                              item_en_revision.kardex_nombre ||
+                              "Record_Academico.pdf",
+                            item_en_revision.record_academico_url || item_en_revision.kardex_url
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-full transition-colors cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-rose-600" />
+                        <span>Récord Académico</span>
+                      </button>
+                      {es_admin && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            set_solicitud_eliminacion({
+                              modo: "documento",
+                              tipo_documento: "record",
+                              etiqueta_documento: "Récord Académico",
+                              item: item_en_revision,
+                            })
+                          }
+                          title="Borrar Récord Académico para que el becario vuelva a subirlo"
+                          aria-label={`Borrar Récord Académico de ${item_en_revision.nombre}`}
+                          className="inline-flex items-center justify-center h-8 w-8 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     <Badge variant="outline" className="text-xs text-slate-400 border-dashed rounded-full">
                       Sin Récord Académico adjunto
@@ -1013,20 +1381,40 @@ export function BandejaConvalidacionAdministracion({
                   )}
 
                   {item_en_revision.historial_academico_url ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        alAbrirVisor(
-                          `Historial Académico - ${item_en_revision.nombre}`,
-                          item_en_revision.historial_academico_nombre || "Historial_Academico.pdf",
-                          item_en_revision.historial_academico_url!
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 rounded-full transition-colors cursor-pointer"
-                    >
-                      <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Historial Académico</span>
-                    </button>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          alAbrirVisor(
+                            `Historial Académico - ${item_en_revision.nombre}`,
+                            item_en_revision.historial_academico_nombre || "Historial_Academico.pdf",
+                            item_en_revision.historial_academico_url!
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 rounded-full transition-colors cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Historial Académico</span>
+                      </button>
+                      {es_admin && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            set_solicitud_eliminacion({
+                              modo: "documento",
+                              tipo_documento: "historial",
+                              etiqueta_documento: "Historial Académico",
+                              item: item_en_revision,
+                            })
+                          }
+                          title="Borrar Historial Académico para que el becario vuelva a subirlo"
+                          aria-label={`Borrar Historial Académico de ${item_en_revision.nombre}`}
+                          className="inline-flex items-center justify-center h-8 w-8 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     <Badge variant="outline" className="text-xs text-slate-400 border-dashed rounded-full">
                       Sin Historial Académico adjunto
@@ -1193,21 +1581,42 @@ export function BandejaConvalidacionAdministracion({
           )}
 
           <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={procesando_modal !== null}
-              onClick={() => set_modal_revision_abierto(false)}
-              className="h-9 px-4 rounded-xl text-xs font-bold border-slate-300 text-slate-700"
-            >
-              Cancelar
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={procesando_modal !== null || eliminando_academica}
+                onClick={() => set_modal_revision_abierto(false)}
+                className="h-9 px-4 rounded-xl text-xs font-bold border-slate-300 text-slate-700"
+              >
+                Cancelar
+              </Button>
+
+              {es_admin && item_en_revision && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={procesando_modal !== null || eliminando_academica}
+                  onClick={() =>
+                    set_solicitud_eliminacion({
+                      modo: "envio",
+                      item: item_en_revision,
+                    })
+                  }
+                  title="Eliminar documentos y reiniciar evaluación académica para que el becario vuelva a subir todo"
+                  className="h-9 px-3.5 rounded-xl text-xs font-bold border-rose-300 text-rose-700 bg-rose-50/70 hover:bg-rose-100 gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  <span>Eliminar envío</span>
+                </Button>
+              )}
+            </div>
 
             <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
               <Button
                 type="button"
                 variant="outline"
-                disabled={procesando_modal !== null}
+                disabled={procesando_modal !== null || eliminando_academica}
                 onClick={() => ejecutarAccionModal("observar")}
                 className="h-9 px-4 rounded-xl text-xs font-bold border-rose-300 text-rose-700 bg-rose-50/70 hover:bg-rose-100 gap-1.5 cursor-pointer whitespace-nowrap"
               >
@@ -1221,7 +1630,7 @@ export function BandejaConvalidacionAdministracion({
 
               <Button
                 type="button"
-                disabled={procesando_modal !== null}
+                disabled={procesando_modal !== null || eliminando_academica}
                 onClick={() => ejecutarAccionModal("convalidar")}
                 className="h-9 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
               >
@@ -1236,6 +1645,70 @@ export function BandejaConvalidacionAdministracion({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Diálogo de Confirmación para Borrar Documento o Reiniciar Envío Académico (Solo Admin) */}
+      <AlertDialog
+        open={solicitud_eliminacion !== null}
+        onOpenChange={(abierto) => {
+          if (!abierto && !eliminando_academica) {
+            set_solicitud_eliminacion(null);
+          }
+        }}
+      >
+        <AlertDialogContent className="z-[70]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-rose-700">
+              <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>
+                {solicitud_eliminacion?.modo === "documento"
+                  ? `¿Borrar ${solicitud_eliminacion.etiqueta_documento}?`
+                  : "¿Eliminar envío académico completo?"}
+              </span>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {solicitud_eliminacion?.modo === "documento" ? (
+                <>
+                  Se eliminará permanentemente el{" "}
+                  <strong>{solicitud_eliminacion.etiqueta_documento}</strong> de{" "}
+                  <strong>{solicitud_eliminacion.item.nombre}</strong> tanto de la base de datos
+                  como del almacenamiento en la nube. El becario quedará habilitado de inmediato
+                  para volver a subir este documento.
+                </>
+              ) : solicitud_eliminacion ? (
+                <>
+                  Se eliminarán todos los documentos académicos (Récord e Historial) y se reiniciará
+                  por completo el envío del Módulo 02 de{" "}
+                  <strong>{solicitud_eliminacion.item.nombre}</strong> en este periodo. El becario
+                  quedará desbloqueado para volver a cargar sus calificaciones y archivos desde cero.
+                </>
+              ) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={eliminando_academica}>Cancelar</AlertDialogCancel>
+            <Button
+              type="button"
+              disabled={eliminando_academica}
+              onClick={ejecutarConfirmacionEliminacion}
+              className="h-10 px-4 rounded-xl font-semibold text-xs bg-rose-600 hover:bg-rose-700 text-white shadow-sm gap-1.5 cursor-pointer"
+            >
+              {eliminando_academica ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {eliminando_academica
+                  ? "Eliminando..."
+                  : solicitud_eliminacion?.modo === "documento"
+                  ? "Sí, borrar documento"
+                  : "Sí, eliminar y reiniciar"}
+              </span>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   );
 }
