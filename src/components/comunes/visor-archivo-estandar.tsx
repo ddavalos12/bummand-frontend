@@ -1,6 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  PDFDocumentLoadingTask,
+  PDFDocumentProxy,
+  RenderTask,
+} from "pdfjs-dist/types/src/display/api";
 import {
   AlertCircle,
   Download,
@@ -12,6 +17,7 @@ import {
   Maximize2,
   Minimize2,
   RefreshCw,
+  RotateCcw,
   RotateCw,
   ZoomIn,
   ZoomOut,
@@ -66,11 +72,412 @@ interface ResultadoArchivoCargado {
   tipo: TipoArchivoVisualizable;
   mime_type: string;
   tamano_bytes: number | null;
+  pdf_bytes?: Uint8Array | null;
 }
 
 const ZOOM_MINIMO = 50;
 const ZOOM_MAXIMO = 250;
 const ZOOM_PASO = 25;
+const URL_WORKER_PDF = "/pdf.worker.min.mjs";
+const MAX_PIXELES_CANVAS_MOVIL = 12_000_000;
+
+interface PropsVisorPdfCanvas {
+  bytes_pdf: Uint8Array;
+  zoom: number;
+  nombre_archivo: string;
+  alActualizarTotalPaginas: (total: number) => void;
+  alGuardarCopia: () => void;
+  alReintentar: () => void;
+}
+
+type EstadoVisorPdf = "cargando" | "listo" | "error";
+
+function esErrorCancelacionPdf(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const nombre = "name" in error ? String((error as { name?: unknown }).name) : "";
+  return nombre === "RenderingCancelledException" || nombre === "AbortException";
+}
+
+function VisorPdfCanvas({
+  bytes_pdf,
+  zoom,
+  nombre_archivo,
+  alActualizarTotalPaginas,
+  alGuardarCopia,
+  alReintentar,
+}: PropsVisorPdfCanvas) {
+  const [documento_pdf, set_documento_pdf] = useState<PDFDocumentProxy | null>(null);
+  const [total_paginas, set_total_paginas] = useState<number>(0);
+  const [estado_pdf, set_estado_pdf] = useState<EstadoVisorPdf>("cargando");
+  const [primer_render_listo, set_primer_render_listo] = useState<boolean>(false);
+  const [renderizando, set_renderizando] = useState<boolean>(false);
+  const [mensaje_error_pdf, set_mensaje_error_pdf] = useState<string | null>(null);
+  const [ancho_contenedor, set_ancho_contenedor] = useState<number>(0);
+
+  const contenedor_ref = useRef<HTMLDivElement | null>(null);
+  const canvases_ref = useRef<Map<number, HTMLCanvasElement>>(new Map());
+  const tareas_render_ref = useRef<RenderTask[]>([]);
+  const al_actualizar_paginas_ref = useRef(alActualizarTotalPaginas);
+  useEffect(() => {
+    al_actualizar_paginas_ref.current = alActualizarTotalPaginas;
+  }, [alActualizarTotalPaginas]);
+
+  // Medición responsiva del contenedor para auto-ajustar cada página PDF en móvil y desktop
+  useEffect(() => {
+    const elemento = contenedor_ref.current;
+    if (!elemento) return;
+
+    const calcularAnchoUtil = (): number => {
+      const estilos = window.getComputedStyle(elemento);
+      const padding_x =
+        parseFloat(estilos.paddingLeft || "0") +
+        parseFloat(estilos.paddingRight || "0");
+      return Math.max(240, Math.floor(elemento.clientWidth - padding_x - 8));
+    };
+
+    if (elemento.clientWidth > 0) {
+      set_ancho_contenedor(calcularAnchoUtil());
+    }
+
+    let temporizador: ReturnType<typeof setTimeout> | null = null;
+    const observador = new ResizeObserver(() => {
+      if (temporizador) clearTimeout(temporizador);
+      temporizador = setTimeout(() => {
+        if (!contenedor_ref.current || contenedor_ref.current.clientWidth <= 0) {
+          return;
+        }
+        const nuevo_ancho = calcularAnchoUtil();
+        set_ancho_contenedor((prev) =>
+          Math.abs(prev - nuevo_ancho) >= 6 ? nuevo_ancho : prev
+        );
+      }, 120);
+    });
+
+    observador.observe(elemento);
+    return () => {
+      if (temporizador) clearTimeout(temporizador);
+      observador.disconnect();
+    };
+  }, []);
+
+  // Carga cliente-only de pdfjs-dist (sin SSR) y apertura del documento PDF desde bytes en memoria
+  useEffect(() => {
+    let cancelado = false;
+    let tarea_carga_activa: PDFDocumentLoadingTask | null = null;
+    let documento_activo: PDFDocumentProxy | null = null;
+
+    const cancelarTareasRender = () => {
+      for (const tarea of tareas_render_ref.current) {
+        try {
+          tarea.cancel();
+        } catch {
+          // La tarea ya había finalizado
+        }
+      }
+      tareas_render_ref.current = [];
+    };
+
+    const cargarDocumentoPdf = async () => {
+      cancelarTareasRender();
+      set_documento_pdf(null);
+      set_total_paginas(0);
+      set_primer_render_listo(false);
+      set_renderizando(false);
+      set_mensaje_error_pdf(null);
+      set_estado_pdf("cargando");
+      al_actualizar_paginas_ref.current(0);
+
+      try {
+        const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+        if (cancelado) return;
+
+        pdfjs.GlobalWorkerOptions.workerSrc = URL_WORKER_PDF;
+
+        // Copiamos el buffer porque PDF.js lo transfiere al Web Worker
+        const tarea_carga = pdfjs.getDocument({
+          data: bytes_pdf.slice(),
+          isEvalSupported: false,
+          useSystemFonts: true,
+        });
+        tarea_carga_activa = tarea_carga;
+
+        const doc = await tarea_carga.promise;
+        if (cancelado) {
+          void doc.destroy().catch(() => {});
+          return;
+        }
+
+        documento_activo = doc;
+        set_documento_pdf(doc);
+        set_total_paginas(doc.numPages);
+        al_actualizar_paginas_ref.current(doc.numPages);
+        set_estado_pdf("listo");
+      } catch (error) {
+        if (cancelado || esErrorCancelacionPdf(error)) return;
+        const nombre_error =
+          error && typeof error === "object" && "name" in error
+            ? String((error as { name?: unknown }).name)
+            : "";
+        const mensaje =
+          nombre_error === "PasswordException"
+            ? "Este documento PDF está protegido con contraseña y no puede previsualizarse directamente. Puedes guardar una copia en tu dispositivo."
+            : "No se pudo renderizar la vista previa de este documento PDF. Puedes guardar una copia en tu dispositivo para abrirlo.";
+        set_mensaje_error_pdf(mensaje);
+        set_estado_pdf("error");
+        al_actualizar_paginas_ref.current(0);
+      }
+    };
+
+    cargarDocumentoPdf();
+
+    return () => {
+      cancelado = true;
+      cancelarTareasRender();
+      if (documento_activo) {
+        void documento_activo.destroy().catch(() => {});
+      } else if (tarea_carga_activa) {
+        void tarea_carga_activa.destroy().catch(() => {});
+      }
+    };
+  }, [bytes_pdf]);
+
+  // Renderizado secuencial de todas las páginas en <canvas> con nitidez Retina/móvil (DPR hasta 2x)
+  useEffect(() => {
+    if (
+      estado_pdf !== "listo" ||
+      !documento_pdf ||
+      total_paginas <= 0 ||
+      ancho_contenedor <= 0
+    ) {
+      return;
+    }
+
+    let cancelado = false;
+
+    const cancelarTareasActuales = () => {
+      for (const tarea of tareas_render_ref.current) {
+        try {
+          tarea.cancel();
+        } catch {
+          // La tarea ya finalizó
+        }
+      }
+      tareas_render_ref.current = [];
+    };
+
+    const renderizarPaginasPdf = async () => {
+      cancelarTareasActuales();
+      set_renderizando(true);
+
+      try {
+        for (let numero_pagina = 1; numero_pagina <= total_paginas; numero_pagina++) {
+          if (cancelado) return;
+          const canvas = canvases_ref.current.get(numero_pagina);
+          if (!canvas) continue;
+
+          const pagina = await documento_pdf.getPage(numero_pagina);
+          if (cancelado) return;
+
+          const viewport_base = pagina.getViewport({ scale: 1 });
+          const escala_ajuste = ancho_contenedor / Math.max(1, viewport_base.width);
+          const escala_css = Math.max(0.25, escala_ajuste * (zoom / 100));
+          const viewport_css = pagina.getViewport({ scale: escala_css });
+
+          const dpr_base =
+            typeof window !== "undefined"
+              ? Math.min(window.devicePixelRatio || 1, 2)
+              : 1;
+          const pixeles_estimados =
+            viewport_css.width * viewport_css.height * dpr_base * dpr_base;
+          const dpr_efectivo =
+            pixeles_estimados > MAX_PIXELES_CANVAS_MOVIL
+              ? Math.max(
+                  1,
+                  Math.sqrt(
+                    MAX_PIXELES_CANVAS_MOVIL /
+                      Math.max(1, viewport_css.width * viewport_css.height)
+                  )
+                )
+              : dpr_base;
+
+          const ancho_css = Math.max(1, Math.floor(viewport_css.width));
+          const alto_css = Math.max(1, Math.floor(viewport_css.height));
+
+          canvas.width = Math.max(1, Math.floor(viewport_css.width * dpr_efectivo));
+          canvas.height = Math.max(1, Math.floor(viewport_css.height * dpr_efectivo));
+          canvas.style.width = `${ancho_css}px`;
+          canvas.style.height = `${alto_css}px`;
+
+          const tarea_render = pagina.render({
+            canvas,
+            viewport: viewport_css,
+            transform:
+              dpr_efectivo !== 1
+                ? [dpr_efectivo, 0, 0, dpr_efectivo, 0, 0]
+                : undefined,
+          });
+          tareas_render_ref.current.push(tarea_render);
+          await tarea_render.promise;
+
+          if (!cancelado && numero_pagina === 1) {
+            set_primer_render_listo(true);
+          }
+        }
+
+        if (!cancelado) {
+          set_primer_render_listo(true);
+          set_renderizando(false);
+        }
+      } catch (error) {
+        if (cancelado || esErrorCancelacionPdf(error)) return;
+        set_mensaje_error_pdf(
+          "No se pudieron renderizar las páginas del documento PDF. Puedes guardar una copia en tu dispositivo."
+        );
+        set_estado_pdf("error");
+        set_renderizando(false);
+      }
+    };
+
+    renderizarPaginasPdf();
+
+    return () => {
+      cancelado = true;
+      cancelarTareasActuales();
+    };
+  }, [estado_pdf, documento_pdf, total_paginas, zoom, ancho_contenedor]);
+
+  return (
+    <div className="w-full h-full flex flex-col gap-2">
+      <div
+        ref={contenedor_ref}
+        className="relative w-full h-[64vh] min-h-[380px] sm:min-h-[420px] rounded-2xl border border-[#E5E7EB] bg-[#EEF2F6] overflow-auto overscroll-contain touch-pan-x touch-pan-y shadow-xs p-3 sm:p-5"
+      >
+        {/* Skeleton profesional mientras PDF.js prepara y renderiza la vista */}
+        {(estado_pdf === "cargando" ||
+          (estado_pdf === "listo" && !primer_render_listo)) && (
+          <div
+            className="w-full max-w-2xl mx-auto space-y-4 py-2"
+            aria-busy="true"
+            aria-label="Renderizando páginas del PDF"
+          >
+            <div className="w-full rounded-xl border border-[#E5E7EB] bg-white p-5 sm:p-7 shadow-sm space-y-4">
+              <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-4">
+                <div className="space-y-2 w-2/3">
+                  <Skeleton className="h-4 w-3/4 rounded-lg bg-slate-200" />
+                  <Skeleton className="h-3 w-1/2 rounded-lg bg-slate-100" />
+                </div>
+                <Skeleton className="h-9 w-9 rounded-xl bg-[#007BBE]/15" />
+              </div>
+              <Skeleton className="h-48 sm:h-64 w-full rounded-xl bg-slate-100" />
+              <div className="space-y-2 pt-1">
+                <Skeleton className="h-3 w-full rounded-lg bg-slate-200" />
+                <Skeleton className="h-3 w-5/6 rounded-lg bg-slate-100" />
+                <Skeleton className="h-3 w-2/3 rounded-lg bg-slate-200" />
+              </div>
+            </div>
+            <p className="text-center text-xs font-poppins font-medium text-[#808080]">
+              Renderizando páginas del documento PDF...
+            </p>
+          </div>
+        )}
+
+        {/* Estado de error claro con botón Guardar copia (nunca pantalla negra) */}
+        {estado_pdf === "error" && (
+          <div className="w-full h-full flex items-center justify-center py-4">
+            <div className="w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-6 sm:p-8 shadow-xs text-center space-y-4">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-[#FFB600]/15 border border-[#FFB600]/40 flex items-center justify-center">
+                <FileWarning className="w-7 h-7 text-[#035683]" />
+              </div>
+              <div className="space-y-1.5">
+                <h4 className="text-base font-bold text-[#035683]">
+                  No se pudo previsualizar el PDF
+                </h4>
+                <p className="text-xs text-[#1A1A1A]/80 leading-relaxed">
+                  {mensaje_error_pdf ||
+                    "El archivo PDF no pudo renderizarse en este dispositivo."}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] px-3 py-2 text-[11px] text-[#808080] flex items-center justify-center gap-2">
+                <AlertCircle className="w-3.5 h-3.5 text-[#00808E] shrink-0" />
+                <span className="font-mono truncate max-w-[260px]">
+                  {nombre_archivo}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  onClick={alGuardarCopia}
+                  className="h-9 px-4 rounded-xl bg-[#007BBE] hover:bg-[#035683] text-white font-poppins font-bold text-xs gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Guardar copia</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={alReintentar}
+                  className="h-9 px-4 rounded-xl border-[#E5E7EB] text-[#035683] font-poppins font-semibold text-xs gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Reintentar</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Secuencia vertical de páginas renderizadas en <canvas> */}
+        {estado_pdf === "listo" && total_paginas > 0 && (
+          <div
+            className={
+              primer_render_listo
+                ? "w-fit mx-auto flex flex-col items-center gap-4"
+                : "opacity-0 pointer-events-none h-0 overflow-hidden"
+            }
+          >
+            {Array.from({ length: total_paginas }, (_, indice) => {
+              const numero_pagina = indice + 1;
+              return (
+                <div
+                  key={numero_pagina}
+                  className="flex flex-col items-center gap-1.5"
+                >
+                  <div className="bg-white rounded-lg shadow-md ring-1 ring-slate-200/90 overflow-hidden">
+                    <canvas
+                      ref={(el) => {
+                        if (el) {
+                          canvases_ref.current.set(numero_pagina, el);
+                        } else {
+                          canvases_ref.current.delete(numero_pagina);
+                        }
+                      }}
+                      className="block"
+                      aria-label={`Página ${numero_pagina} de ${total_paginas}`}
+                    />
+                  </div>
+                  {total_paginas > 1 && (
+                    <span className="text-[10px] font-poppins font-medium text-[#808080] select-none">
+                      Página {numero_pagina} de {total_paginas}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Indicador sutil al re-renderizar por cambio de zoom o páginas restantes */}
+        {estado_pdf === "listo" && primer_render_listo && renderizando && (
+          <div className="sticky bottom-2 flex justify-center pointer-events-none mt-2">
+            <span className="px-3 py-1 rounded-full bg-[#035683]/90 text-white text-[10px] font-poppins font-semibold shadow-sm">
+              Actualizando vista...
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function ModalVisorArchivoEstandar({
   abierto,
@@ -89,6 +496,7 @@ export function ModalVisorArchivoEstandar({
   const [zoom, set_zoom] = useState<number>(100);
   const [rotacion, set_rotacion] = useState<number>(0);
   const [ajustar_pantalla, set_ajustar_pantalla] = useState<boolean>(true);
+  const [total_paginas_pdf, set_total_paginas_pdf] = useState<number>(0);
 
   const object_url_activo_ref = useRef<string | null>(null);
 
@@ -122,12 +530,14 @@ export function ModalVisorArchivoEstandar({
       set_zoom(100);
       set_rotacion(0);
       set_ajustar_pantalla(true);
+      set_total_paginas_pdf(0);
       return;
     }
 
     set_zoom(100);
     set_rotacion(0);
     set_ajustar_pantalla(true);
+    set_total_paginas_pdf(0);
 
     if (!url_resuelta) {
       revocarObjectUrlActual();
@@ -159,6 +569,16 @@ export function ModalVisorArchivoEstandar({
             nombre_archivo: nombre_visible,
             tipo_forzado,
           });
+          let pdf_bytes_local: Uint8Array | null = null;
+          let tamano_local: number | null = null;
+          if (tipo_detectado === "pdf") {
+            const respuesta_local = await fetch(url_resuelta, {
+              signal: controlador.signal,
+            });
+            const buffer_local = await respuesta_local.arrayBuffer();
+            pdf_bytes_local = new Uint8Array(buffer_local);
+            tamano_local = buffer_local.byteLength;
+          }
           if (!cancelado) {
             set_resultado({
               blob_url: url_resuelta,
@@ -170,7 +590,8 @@ export function ModalVisorArchivoEstandar({
                   : tipo_detectado === "imagen"
                   ? "image/*"
                   : "application/octet-stream",
-              tamano_bytes: null,
+              tamano_bytes: tamano_local,
+              pdf_bytes: pdf_bytes_local,
             });
             set_estado("listo");
           }
@@ -336,6 +757,11 @@ export function ModalVisorArchivoEstandar({
             ? new Blob([blob_crudo], { type: "application/pdf" })
             : blob_crudo;
 
+        const pdf_bytes =
+          tipo_real === "pdf"
+            ? new Uint8Array(await blob_final.arrayBuffer())
+            : null;
+
         const nuevo_object_url = URL.createObjectURL(blob_final);
         if (cancelado) {
           URL.revokeObjectURL(nuevo_object_url);
@@ -349,6 +775,7 @@ export function ModalVisorArchivoEstandar({
           tipo: tipo_real,
           mime_type: blob_final.type || mime_detectado || "application/octet-stream",
           tamano_bytes: blob_final.size,
+          pdf_bytes,
         });
         set_estado("listo");
       } catch (err) {
@@ -431,6 +858,11 @@ export function ModalVisorArchivoEstandar({
 
   const etiqueta_tipo = etiquetaTipoDocumento(tipo_activo, extension);
   const tamano_legible = formatearTamanoBytes(resultado?.tamano_bytes);
+  const puede_guardar_copia = Boolean(
+    estado === "listo" &&
+      resultado &&
+      (resultado.es_object_url || resultado.blob_url.startsWith("blob:"))
+  );
 
   const renderizarIconoTipo = (tamano_clase: string) => {
     if (tipo_activo === "pdf") {
@@ -483,6 +915,72 @@ export function ModalVisorArchivoEstandar({
 
             {/* Controles superiores */}
             <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+              {estado === "listo" && tipo_activo === "pdf" && (
+                <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                  {total_paginas_pdf > 0 && (
+                    <Badge
+                      variant="outline"
+                      className="h-8 px-2.5 rounded-xl border-[#E5E7EB] bg-white text-[#035683] font-poppins font-semibold text-[11px] shrink-0"
+                    >
+                      {total_paginas_pdf === 1
+                        ? "1 página"
+                        : `${total_paginas_pdf} páginas`}
+                    </Badge>
+                  )}
+                  <div className="flex items-center gap-0.5 bg-white border border-[#E5E7EB] rounded-xl p-1 shadow-2xs">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() =>
+                        set_zoom((z) => Math.max(ZOOM_MINIMO, z - ZOOM_PASO))
+                      }
+                      disabled={zoom <= ZOOM_MINIMO}
+                      className="h-7 w-7 rounded-lg text-[#035683] hover:bg-[#F8FAFC] cursor-pointer"
+                      title="Alejar"
+                      aria-label="Alejar zoom"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => set_zoom(100)}
+                      className="px-2 h-7 text-[11px] font-poppins font-bold text-[#035683] hover:bg-[#F8FAFC] rounded-lg cursor-pointer min-w-[46px]"
+                      title="Restablecer zoom al 100%"
+                    >
+                      {zoom}%
+                    </button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() =>
+                        set_zoom((z) => Math.min(ZOOM_MAXIMO, z + ZOOM_PASO))
+                      }
+                      disabled={zoom >= ZOOM_MAXIMO}
+                      className="h-7 w-7 rounded-lg text-[#035683] hover:bg-[#F8FAFC] cursor-pointer"
+                      title="Acercar"
+                      aria-label="Acercar zoom"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </Button>
+                    <div className="w-px h-4 bg-[#E5E7EB] mx-0.5" />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => set_zoom(100)}
+                      disabled={zoom === 100}
+                      className="h-7 px-2 rounded-lg text-[11px] font-poppins font-semibold text-[#035683] hover:bg-[#F8FAFC] gap-1 cursor-pointer"
+                      title="Restablecer zoom"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span className="hidden sm:inline">Restablecer</span>
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               {estado === "listo" && tipo_activo === "imagen" && (
                 <div className="flex items-center gap-0.5 bg-white border border-[#E5E7EB] rounded-xl p-1 shadow-2xs">
                   <Button
@@ -557,7 +1055,7 @@ export function ModalVisorArchivoEstandar({
                 </div>
               )}
 
-              {estado === "listo" && resultado?.es_object_url && (
+              {puede_guardar_copia && (
                 <Button
                   type="button"
                   variant="outline"
@@ -584,7 +1082,7 @@ export function ModalVisorArchivoEstandar({
         </DialogHeader>
 
         {/* Cuerpo principal del Visualizador */}
-        <DialogBody className="flex-1 overflow-y-auto min-h-[360px] p-4 sm:p-6 bg-[#F8FAFC] flex flex-col items-center justify-center">
+        <DialogBody className="flex-1 overflow-y-auto min-h-[360px] p-3 sm:p-5 bg-[#F8FAFC] flex flex-col items-center justify-center">
           {/* Estado 1: Skeleton elegante de carga */}
           {estado === "cargando" && (
             <div
@@ -676,18 +1174,20 @@ export function ModalVisorArchivoEstandar({
             </div>
           )}
 
-          {/* Estado 3A: Previsualización de PDF embebida vía Blob URL */}
-          {estado === "listo" && resultado && resultado.tipo === "pdf" && (
-            <div className="w-full h-full flex flex-col gap-3">
-              <div className="w-full h-[64vh] min-h-[420px] rounded-2xl border border-[#E5E7EB] bg-white overflow-hidden shadow-xs">
-                <iframe
-                  src={`${resultado.blob_url}#toolbar=1&navpanes=0`}
-                  title={titulo}
-                  className="w-full h-full border-0 bg-white"
-                />
-              </div>
-            </div>
-          )}
+          {/* Estado 3A: Renderizado nativo de PDF en <canvas> vía PDF.js (100% móvil y desktop) */}
+          {estado === "listo" &&
+            resultado &&
+            resultado.tipo === "pdf" &&
+            resultado.pdf_bytes && (
+              <VisorPdfCanvas
+                bytes_pdf={resultado.pdf_bytes}
+                zoom={zoom}
+                nombre_archivo={nombre_visible}
+                alActualizarTotalPaginas={set_total_paginas_pdf}
+                alGuardarCopia={manejarGuardarCopiaLocal}
+                alReintentar={manejarReintentar}
+              />
+            )}
 
           {/* Estado 3B: Previsualización de Imagen con Zoom, Rotación y Ajuste */}
           {estado === "listo" && resultado && resultado.tipo === "imagen" && (
@@ -786,7 +1286,7 @@ export function ModalVisorArchivoEstandar({
           </div>
 
           <div className="flex items-center justify-end gap-2 shrink-0">
-            {estado === "listo" && resultado?.es_object_url && (
+            {puede_guardar_copia && (
               <Button
                 type="button"
                 variant="outline"

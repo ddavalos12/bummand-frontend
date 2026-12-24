@@ -12,7 +12,8 @@
     "revisar": "eslint",
     "doctor": "npx -y react-doctor@latest . --verbose",
     "env:desktop": "node -e \"const fs=require('fs');fs.copyFileSync('.env.desktop','.env');fs.copyFileSync('.env.desktop','.env.local')\"",
-    "env:vercel": "node -e \"const fs=require('fs');fs.copyFileSync('.env.vercel','.env');fs.copyFileSync('.env.vercel','.env.local')\""
+    "env:vercel": "node -e \"const fs=require('fs');fs.copyFileSync('.env.vercel','.env');fs.copyFileSync('.env.vercel','.env.local')\"",
+    "postinstall": "node -e \"const fs=require('fs');const src='node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs';if(fs.existsSync(src))fs.copyFileSync(src,'public/pdf.worker.min.mjs')\""
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
@@ -27,6 +28,7 @@
     "lucide-react": "^1.48.0",
     "motion": "^14.0.0",
     "next": "16.3.6",
+    "pdfjs-dist": "^5.4.624",
     "react": "19.2.8",
     "react-day-picker": "^10.0.1",
     "react-dom": "19.2.8",
