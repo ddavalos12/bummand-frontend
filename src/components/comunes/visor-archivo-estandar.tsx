@@ -38,6 +38,7 @@ import {
   extraerNombreArchivoDeUrl,
   formatearTamanoBytes,
   obtenerExtensionArchivo,
+  obtenerUrlsCandidatasArchivo,
   parsearErrorRespuestaArchivo,
   resolverUrlArchivo,
   type EstadoErrorArchivo,
@@ -91,7 +92,9 @@ export function ModalVisorArchivoEstandar({
 
   const object_url_activo_ref = useRef<string | null>(null);
 
+  const url_original_limpia = useMemo(() => (url || "").trim(), [url]);
   const url_resuelta = useMemo(() => resolverUrlArchivo(url), [url]);
+  const urls_candidatas = useMemo(() => obtenerUrlsCandidatasArchivo(url), [url]);
   const nombre_visible = useMemo(() => {
     const limpio = (nombre_archivo || "").trim();
     if (limpio) return limpio;
@@ -174,19 +177,81 @@ export function ModalVisorArchivoEstandar({
           return;
         }
 
-        const encabezados = new Headers();
-        if (debeAdjuntarAutorizacion(url_resuelta) && typeof window !== "undefined") {
-          const token = localStorage.getItem("bumand_token");
-          if (token) {
-            encabezados.set("Authorization", `Bearer ${token}`);
+        const esRutaProxyUploads = (candidata: string): boolean => {
+          const minuscula = candidata.toLowerCase();
+          return (
+            minuscula.includes("/api/uploads/") ||
+            minuscula.includes("/uploads/")
+          );
+        };
+
+        const ejecutarFetch = async (
+          url_objetivo: string,
+          permitir_auth: boolean
+        ): Promise<Response> => {
+          const encabezados = new Headers();
+          if (
+            permitir_auth &&
+            debeAdjuntarAutorizacion(url_objetivo) &&
+            typeof window !== "undefined"
+          ) {
+            const token = localStorage.getItem("bumand_token");
+            if (token) {
+              encabezados.set("Authorization", `Bearer ${token}`);
+            }
+          }
+
+          return fetch(url_objetivo, {
+            method: "GET",
+            headers: encabezados,
+            credentials: "omit",
+            signal: controlador.signal,
+          });
+        };
+
+        const lista_candidatas =
+          urls_candidatas.length > 0 ? urls_candidatas : [url_resuelta];
+
+        let respuesta: Response | null = null;
+        let url_usada = url_resuelta;
+        let ultimo_error_red: unknown = null;
+
+        for (let i = 0; i < lista_candidatas.length; i++) {
+          const candidata = lista_candidatas[i];
+          const hay_respaldo = i < lista_candidatas.length - 1;
+          const es_proxy = esRutaProxyUploads(candidata);
+
+          try {
+            // Para el proxy público /api/uploads evitamos preflight innecesario omitiendo Authorization en el primer intento
+            let res_intento = await ejecutarFetch(candidata, !es_proxy);
+            if (!res_intento.ok && (res_intento.status === 401 || res_intento.status === 403) && es_proxy) {
+              res_intento = await ejecutarFetch(candidata, true);
+            }
+
+            if (!res_intento.ok && res_intento.status >= 500 && hay_respaldo) {
+              ultimo_error_red = new Error(`HTTP ${res_intento.status}`);
+              continue;
+            }
+
+            respuesta = res_intento;
+            url_usada = candidata;
+            break;
+          } catch (error_intento) {
+            if (error_intento instanceof Error && error_intento.name === "AbortError") {
+              throw error_intento;
+            }
+            ultimo_error_red = error_intento;
+            if (hay_respaldo) {
+              continue;
+            }
           }
         }
 
-        const respuesta = await fetch(url_resuelta, {
-          method: "GET",
-          headers: encabezados,
-          signal: controlador.signal,
-        });
+        if (!respuesta) {
+          throw ultimo_error_red instanceof Error
+            ? ultimo_error_red
+            : new Error("No se pudo conectar con el servidor de archivos");
+        }
 
         const content_type_cabecera = respuesta.headers.get("content-type") || "";
 
@@ -246,7 +311,7 @@ export function ModalVisorArchivoEstandar({
         }
 
         const tipo_real = detectarTipoArchivo({
-          url: url_resuelta,
+          url: url_usada,
           nombre_archivo: nombre_visible,
           content_type: mime_detectado,
           tipo_forzado,
@@ -293,12 +358,16 @@ export function ModalVisorArchivoEstandar({
         }
 
         // Respaldo de imagen directa si un bucket externo restringe fetch CORS pero permite <img>
+        const url_imagen_directa = esUrlPublicaExterna(url_original_limpia)
+          ? url_original_limpia
+          : url_resuelta;
         if (
-          esUrlPublicaExterna(url_resuelta) &&
-          (tipo_forzado === "imagen" || esArchivoImagen(url_resuelta, nombre_visible))
+          esUrlPublicaExterna(url_imagen_directa) &&
+          (tipo_forzado === "imagen" ||
+            esArchivoImagen(url_imagen_directa, nombre_visible))
         ) {
           set_resultado({
-            blob_url: url_resuelta,
+            blob_url: url_imagen_directa,
             es_object_url: false,
             tipo: "imagen",
             mime_type: "image/*",
@@ -328,7 +397,9 @@ export function ModalVisorArchivoEstandar({
     };
   }, [
     abierto,
+    url_original_limpia,
     url_resuelta,
+    urls_candidatas,
     nombre_visible,
     tipo_forzado,
     intento,

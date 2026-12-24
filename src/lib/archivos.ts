@@ -10,45 +10,148 @@ export interface EstadoErrorArchivo {
 
 const PATRON_IMAGEN = /\.(png|jpe?g|webp|gif|svg|bmp|avif)$/i;
 
-export function resolverUrlArchivo(url?: string | null): string {
+function obtenerBaseApiArchivos(api_base_explicita?: string): string {
+  const url_base = (
+    api_base_explicita ??
+    (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_URL
+      ? process.env.NEXT_PUBLIC_API_URL
+      : "")
+  )
+    .trim()
+    .replace(/\/+$/, "");
+
+  if (!url_base) return "";
+
+  if (typeof window !== "undefined") {
+    const host_actual = window.location.hostname;
+    const es_host_local =
+      host_actual === "localhost" || host_actual === "127.0.0.1";
+    const base_es_local =
+      url_base.includes("://localhost") || url_base.includes("://127.0.0.1");
+
+    if (!es_host_local && base_es_local) {
+      return "";
+    }
+  }
+
+  return url_base;
+}
+
+export function extraerRutaRelativaR2(url?: string | null): string | null {
+  const url_limpia = (url || "").trim();
+  if (
+    !url_limpia ||
+    (!url_limpia.startsWith("http://") && !url_limpia.startsWith("https://"))
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(url_limpia);
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith(".r2.dev")) {
+      return null;
+    }
+
+    const segmentos = parsed.pathname.split("/").filter(Boolean);
+    if (segmentos.length !== 2) {
+      return null;
+    }
+
+    return `${segmentos[0]}/${segmentos[1]}`;
+  } catch {
+    return null;
+  }
+}
+
+export function construirUrlProxyUploads(
+  ruta_relativa: string,
+  api_base_explicita?: string
+): string {
+  const ruta_limpia = (ruta_relativa || "").trim().replace(/^\/+/, "");
+  if (!ruta_limpia) return "";
+
+  const url_base = obtenerBaseApiArchivos(api_base_explicita);
+  if (!url_base) {
+    return `/api/uploads/${ruta_limpia}`;
+  }
+
+  if (url_base.toLowerCase().endsWith("/api")) {
+    return `${url_base}/uploads/${ruta_limpia}`;
+  }
+
+  return `${url_base}/api/uploads/${ruta_limpia}`;
+}
+
+export function resolverUrlArchivo(
+  url?: string | null,
+  api_base_explicita?: string
+): string {
   const url_limpia = (url || "").trim();
   if (!url_limpia) return "";
 
-  if (
-    url_limpia.startsWith("data:") ||
-    url_limpia.startsWith("blob:") ||
-    url_limpia.startsWith("http://") ||
-    url_limpia.startsWith("https://")
-  ) {
+  if (url_limpia.startsWith("data:") || url_limpia.startsWith("blob:")) {
+    return url_limpia;
+  }
+
+  if (url_limpia.startsWith("http://") || url_limpia.startsWith("https://")) {
+    const ruta_r2 = extraerRutaRelativaR2(url_limpia);
+    if (ruta_r2) {
+      return construirUrlProxyUploads(ruta_r2, api_base_explicita);
+    }
     return url_limpia;
   }
 
   if (url_limpia.startsWith("/")) {
-    const url_base = (
-      typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_URL
-        ? process.env.NEXT_PUBLIC_API_URL
-        : ""
-    )
-      .trim()
-      .replace(/\/+$/, "");
-
+    const url_base = obtenerBaseApiArchivos(api_base_explicita);
     if (!url_base) return url_limpia;
 
-    if (typeof window !== "undefined") {
-      const host_actual = window.location.hostname;
-      const es_host_local = host_actual === "localhost" || host_actual === "127.0.0.1";
-      const base_es_local =
-        url_base.includes("://localhost") || url_base.includes("://127.0.0.1");
-
-      if (!es_host_local && base_es_local) {
-        return url_limpia;
-      }
+    if (
+      url_base.toLowerCase().endsWith("/api") &&
+      url_limpia.toLowerCase().startsWith("/api/")
+    ) {
+      return `${url_base}${url_limpia.slice(4)}`;
     }
 
     return `${url_base}${url_limpia}`;
   }
 
   return url_limpia;
+}
+
+export function obtenerUrlsCandidatasArchivo(
+  url?: string | null,
+  api_base_explicita?: string
+): string[] {
+  const url_limpia = (url || "").trim();
+  if (!url_limpia) return [];
+
+  const candidatas: string[] = [];
+  const agregar = (candidata: string) => {
+    const limpia = (candidata || "").trim();
+    if (limpia && !candidatas.includes(limpia)) {
+      candidatas.push(limpia);
+    }
+  };
+
+  const url_principal = resolverUrlArchivo(url_limpia, api_base_explicita);
+  agregar(url_principal);
+
+  const ruta_r2 = extraerRutaRelativaR2(url_limpia);
+  if (ruta_r2) {
+    agregar(`/api/uploads/${ruta_r2}`);
+    agregar(url_limpia);
+  } else if (url_limpia.startsWith("/uploads/")) {
+    const ruta_relativa = url_limpia.slice("/uploads/".length).replace(/^\/+/, "");
+    if (ruta_relativa) {
+      agregar(construirUrlProxyUploads(ruta_relativa, api_base_explicita));
+      agregar(`/api/uploads/${ruta_relativa}`);
+    }
+  } else if (url_limpia.startsWith("/api/uploads/")) {
+    agregar(url_limpia);
+  }
+
+  return candidatas;
 }
 
 export function extraerNombreArchivoDeUrl(

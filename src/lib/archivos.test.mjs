@@ -11,15 +11,16 @@ import {
   extraerNombreArchivoDeUrl,
   formatearTamanoBytes,
   obtenerExtensionArchivo,
+  obtenerUrlsCandidatasArchivo,
   parsearErrorRespuestaArchivo,
   resolverUrlArchivo,
 } from "./archivos.ts";
 
 describe("Helpers de Visualizador Estándar de Archivos (src/lib/archivos.ts)", () => {
-  it("resuelve URLs de R2, data URLs, blob URLs y rutas relativas /uploads", () => {
-    const url_r2 =
-      "https://pub-a65648f05f3946cf841689de904f73d1.r2.dev/academicos/record.pdf";
-    assert.equal(resolverUrlArchivo(url_r2), url_r2);
+  it("resuelve URLs de R2 hacia el proxy /api/uploads sin duplicar /api, además de data URLs, blob URLs y rutas relativas /uploads", () => {
+    const url_r2_f03 =
+      "https://pub-a65648f05f3946cf841689de904f73d1.r2.dev/f03/f03-firmado-123.pdf";
+
     assert.equal(
       resolverUrlArchivo("data:application/pdf;base64,JVBERi0="),
       "data:application/pdf;base64,JVBERi0="
@@ -32,11 +33,46 @@ describe("Helpers de Visualizador Estándar de Archivos (src/lib/archivos.ts)", 
     assert.equal(resolverUrlArchivo(null), "");
 
     const prev_api = process.env.NEXT_PUBLIC_API_URL;
-    process.env.NEXT_PUBLIC_API_URL = "https://bummand-backend.vercel.app/";
     try {
+      delete process.env.NEXT_PUBLIC_API_URL;
+      assert.equal(
+        resolverUrlArchivo(url_r2_f03),
+        "/api/uploads/f03/f03-firmado-123.pdf"
+      );
+
+      process.env.NEXT_PUBLIC_API_URL = "https://bummand-backend.vercel.app/";
+      assert.equal(
+        resolverUrlArchivo(url_r2_f03),
+        "https://bummand-backend.vercel.app/api/uploads/f03/f03-firmado-123.pdf"
+      );
       assert.equal(
         resolverUrlArchivo("/uploads/academicos/test.pdf"),
         "https://bummand-backend.vercel.app/uploads/academicos/test.pdf"
+      );
+
+      process.env.NEXT_PUBLIC_API_URL = "https://bummand-backend.vercel.app/api";
+      assert.equal(
+        resolverUrlArchivo(url_r2_f03),
+        "https://bummand-backend.vercel.app/api/uploads/f03/f03-firmado-123.pdf"
+      );
+      assert.equal(
+        resolverUrlArchivo("/api/uploads/f03/f03-firmado-123.pdf"),
+        "https://bummand-backend.vercel.app/api/uploads/f03/f03-firmado-123.pdf"
+      );
+
+      process.env.NEXT_PUBLIC_API_URL = "https://bummand-backend.vercel.app/api/";
+      assert.equal(
+        resolverUrlArchivo(url_r2_f03),
+        "https://bummand-backend.vercel.app/api/uploads/f03/f03-firmado-123.pdf"
+      );
+
+      assert.deepEqual(
+        obtenerUrlsCandidatasArchivo(url_r2_f03),
+        [
+          "https://bummand-backend.vercel.app/api/uploads/f03/f03-firmado-123.pdf",
+          "/api/uploads/f03/f03-firmado-123.pdf",
+          url_r2_f03,
+        ]
       );
     } finally {
       if (prev_api === undefined) {
