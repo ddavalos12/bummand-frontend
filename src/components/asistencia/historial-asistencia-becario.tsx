@@ -55,17 +55,13 @@ import {
   coincideTextoMesPeriodo,
   formatearHorasDecimalAHhmmss,
   generarMesesGestion,
+  obtenerEtiquetaRangoGestion,
   obtenerMesActualLaPaz,
 } from "@/lib/fechas-institucionales";
 
 interface HistorialAsistenciaBecarioProps {
   alAbrirMarcacion?: () => void;
 }
-
-const PILDORAS_MESES = generarMesesGestion().map((m) => ({
-  clave: m.clave,
-  etiqueta: m.etiqueta_corta,
-}));
 
 const FILTROS_ACTIVIDAD = [
   { clave: "todas", etiqueta: "Todas las Actividades" },
@@ -82,6 +78,20 @@ export function HistorialAsistenciaBecario({ alAbrirMarcacion }: HistorialAsiste
   const [incidencia_a_justificar, set_incidencia_a_justificar] = useState<IncidenciaAsistenciaInicial | null>(null);
 
   // Estados del extracto mensual estilo bancario
+  const meses_gestion = useMemo(() => generarMesesGestion(), []);
+  const pildoras_meses = useMemo(
+    () =>
+      meses_gestion.map((m) => ({
+        clave: m.clave,
+        etiqueta: m.etiqueta_corta,
+      })),
+    [meses_gestion]
+  );
+  const etiqueta_rango_gestion = useMemo(
+    () => obtenerEtiquetaRangoGestion(meses_gestion),
+    [meses_gestion]
+  );
+  const ano_ciclo_actual = obtenerMesActualLaPaz().slice(0, 4);
   const [mes_seleccionado, set_mes_seleccionado] = useState<string>(() => obtenerMesActualLaPaz());
   const [termino_busqueda_mes, set_termino_busqueda_mes] = useState<string>("");
   const [filtro_actividad, set_filtro_actividad] = useState<"todas" | "practicas" | "escuela_lideres" | "acciones_servicio">("todas");
@@ -90,7 +100,7 @@ export function HistorialAsistenciaBecario({ alAbrirMarcacion }: HistorialAsiste
     generarExtractoMensualDeterminista(usuario?.id || 1, obtenerMesActualLaPaz())
   );
 
-  // Carga remota con respaldo determinístico local de Marzo a Diciembre 2026
+  // Carga remota con respaldo determinístico local del histórico de gestión vigente
   useEffect(() => {
     let montado = true;
     async function cargarExtracto() {
@@ -253,7 +263,7 @@ export function HistorialAsistenciaBecario({ alAbrirMarcacion }: HistorialAsiste
           </span>
         </div>
         <Badge variant="outline" className="bg-white border-amber-300 text-amber-800 text-[10px] font-mono self-start sm:self-center shrink-0 font-bold">
-          Vigente 2026
+          Vigente {ano_ciclo_actual}
         </Badge>
       </div>
 
@@ -291,12 +301,12 @@ export function HistorialAsistenciaBecario({ alAbrirMarcacion }: HistorialAsiste
           </div>
         </div>
 
-        {/* Píldoras rápidas de los meses de gestión (Diciembre 2026 a Marzo 2026) */}
+        {/* Píldoras rápidas de los meses de gestión */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-1 border-t border-slate-100">
           <span className="text-[11px] font-mono text-muted-foreground mr-1 shrink-0 font-bold">
             Meses:
           </span>
-          {PILDORAS_MESES.map((pm) => {
+          {pildoras_meses.map((pm) => {
             const es_seleccionado = mes_seleccionado === pm.clave;
             return (
               <button
@@ -662,11 +672,11 @@ export function HistorialAsistenciaBecario({ alAbrirMarcacion }: HistorialAsiste
         </CardContent>
       </Card>
 
-      {/* Historial Comparativo de Horas Realizadas por Mes (Marzo a Diciembre 2026) */}
+      {/* Historial Comparativo de Horas Realizadas por Mes */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-bold uppercase tracking-wider text-[#035683]">
-            Resumen Comparativo de Gestión 2026 (Marzo a Diciembre)
+            Resumen Comparativo de Gestión ({etiqueta_rango_gestion})
           </h4>
           <span className="text-xs font-mono text-muted-foreground">
             Total Gestión: <strong>{datos_extracto.total_horas_gestion_hms || formatearHorasDecimalAHhmmss(datos_extracto.total_horas_gestion)}</strong> · Promedio: <strong>{datos_extracto.promedio_mensual_hms || formatearHorasDecimalAHhmmss(datos_extracto.promedio_mensual)} / mes</strong>

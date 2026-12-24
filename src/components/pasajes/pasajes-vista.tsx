@@ -31,9 +31,11 @@ import { descargarPdfConResiliencia } from "@/lib/generador-pdf-cliente";
 import { exportarFormularioContabilidadRsdExcel } from "@/lib/generador-excel-cliente";
 import {
   esPeriodoHabilitadoEnvio24LaPaz,
+  formatearMesInstitucional,
   obtenerDiaActualLaPaz,
   obtenerHoyLaPaz,
   obtenerMesActualLaPaz,
+  obtenerTextoAperturaPeriodo24,
 } from "@/lib/fechas-institucionales";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -336,13 +338,16 @@ export function PasajesVista() {
     DialogoConfirmacionInstitucional,
   } = useConfirmacionDialogo();
 
-  // Restricción del día 24 (se habilita desde el día 24 del periodo):
+  // Restricción del día 24 (se habilita desde el día 24 del periodo correspondiente):
   const dia_real = obtenerDiaActualLaPaz();
-  const [simular_dia_24, set_simular_dia_24] = useState<boolean>(dia_real === 24);
+  const [simular_dia_24, set_simular_dia_24] = useState<boolean>(false);
+  const periodo_activo_envio =
+    solicitud_actual?.periodo || formatearMesInstitucional(obtenerMesActualLaPaz());
   const es_dia_habilitado = esPeriodoHabilitadoEnvio24LaPaz(
-    solicitud_actual?.periodo,
+    periodo_activo_envio,
     simular_dia_24
   );
+  const texto_apertura_envio = obtenerTextoAperturaPeriodo24(periodo_activo_envio);
 
   // Cálculos matemáticos de tarifas
   const calcularTotalTramos = (tramos: TramoTarifa[]): number => {
@@ -767,7 +772,7 @@ export function PasajesVista() {
   const manejarEnvioMensual = async () => {
     if (!es_dia_habilitado) {
       toast.error("Acción inhabilitada", {
-        description: "Se habilita a partir del día 24 del periodo correspondiente para el envío del formulario.",
+        description: `Se habilita a partir del ${texto_apertura_envio} para el envío del formulario de ${periodo_activo_envio}.`,
       });
       return;
     }
@@ -1642,13 +1647,13 @@ export function PasajesVista() {
                 {!es_dia_habilitado && (
                   <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/80 p-2.5 rounded-xl flex items-center justify-center gap-1.5 text-center font-medium">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    Se habilita el 24 de cada mes para el envío del formulario.
+                    Se habilita a partir del {texto_apertura_envio} para el envío del formulario de {periodo_activo_envio}.
                   </p>
                 )}
 
                 {es_dia_habilitado && (
                   <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200/80 p-2 rounded-xl text-center font-bold">
-                    ✓ Ventana de envío habilitada (Día 24 del mes).
+                    ✓ Ventana de envío habilitada para {periodo_activo_envio} (desde el {texto_apertura_envio}).
                   </p>
                 )}
               </div>

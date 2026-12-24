@@ -91,6 +91,7 @@ import {
   generarMesesGestion,
   obtenerHoyLaPaz,
   obtenerMesActualLaPaz,
+  obtenerRangoMes,
   obtenerRangoMesActualLaPaz,
 } from "@/lib/fechas-institucionales";
 import { toast } from "sonner";
@@ -225,20 +226,6 @@ export function calcularHorasTranscurridas(ingreso: string, salida: string): num
 
 const REGISTROS_AUDITORIA_INICIALES: RegistroAuditoriaAsistencia[] = [];
 const TAMANO_PAGINA_AUDITORIA = 50;
-
-function obtenerRangoMesCalendario(mes_iso: string): { inicio: string; fin: string } | null {
-  const coincidencia = /^(\d{4})-(\d{2})$/.exec((mes_iso || "").trim());
-  if (!coincidencia) return null;
-  const ano = Number(coincidencia[1]);
-  const mes = Number(coincidencia[2]);
-  if (mes < 1 || mes > 12) return null;
-  const ultimo_dia = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
-  const mes_pad = String(mes).padStart(2, "0");
-  return {
-    inicio: `${ano}-${mes_pad}-01`,
-    fin: `${ano}-${mes_pad}-${String(ultimo_dia).padStart(2, "0")}`,
-  };
-}
 
 function mapearRegistroAuditoria(item: any): RegistroAuditoriaAsistencia {
   const becario_match = LISTA_23_BECARIOS_OFICIALES.find(
@@ -1196,7 +1183,7 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
     if (valor === "personalizado") {
       return;
     }
-    const rango_mes = obtenerRangoMesCalendario(valor);
+    const rango_mes = obtenerRangoMes(valor);
     if (rango_mes) {
       set_filtro_fecha_inicio(rango_mes.inicio);
       set_filtro_fecha_fin(rango_mes.fin);

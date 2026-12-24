@@ -80,6 +80,7 @@ import {
   coincideTextoMesPeriodo,
   formatearHorasDecimalAHhmmss,
   generarMesesGestion,
+  obtenerEtiquetaRangoGestion,
   obtenerMesActualLaPaz,
 } from "@/lib/fechas-institucionales";
 import {
@@ -3448,7 +3449,9 @@ export function GestionBecarios() {
               const lista_meses = datos_resueltos.extractos;
               const extracto_seleccionado = lista_meses.find((e) => e.periodo === modal_horas_mes_seleccionado) || datos_resueltos.extracto_actual || lista_meses[0];
 
-              const pildoras_meses_modal = generarMesesGestion().map((m) => ({
+              const meses_gestion_modal = generarMesesGestion();
+              const etiqueta_rango_modal = obtenerEtiquetaRangoGestion(meses_gestion_modal);
+              const pildoras_meses_modal = meses_gestion_modal.map((m) => ({
                 clave: m.clave,
                 etiqueta: m.etiqueta_corta,
               }));
@@ -3556,7 +3559,7 @@ export function GestionBecarios() {
                       </div>
                     </div>
 
-                    {/* Píldoras Rápidas Interactivas de Meses (Marzo a Diciembre 2026) */}
+                    {/* Píldoras Rápidas Interactivas de Meses */}
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-1 border-t border-slate-200/60">
                       <span className="text-[11px] font-mono text-muted-foreground mr-1 shrink-0 font-bold">
                         Meses:
@@ -3697,7 +3700,7 @@ export function GestionBecarios() {
                   {modal_horas_vista === "resumen_mensual" && (
                     <div className="space-y-3">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-[#035683]">
-                        Desglose Mensual Acumulado (Gestión 2026)
+                        Desglose Mensual Acumulado ({etiqueta_rango_modal})
                       </h4>
                       <div className="border border-[#E5E7EB] rounded-xl overflow-hidden bg-white shadow-2xs">
                         <Table>

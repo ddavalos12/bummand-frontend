@@ -44,9 +44,11 @@ import {
 import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
 import { esRecorridoEscuelaLideres, obtenerEstiloTransporte } from "./pasajes-vista";
 import {
+  formatearMesInstitucional,
   obtenerFechaHaceDiasLaPaz,
   obtenerHoyLaPaz,
   obtenerMesActualLaPaz,
+  obtenerPeriodoCorteDesdeFechaIso,
   obtenerRangoMesActualLaPaz,
 } from "@/lib/fechas-institucionales";
 
@@ -178,6 +180,11 @@ export function HistorialParadasEstudiante({
         return respuesta;
       } catch (_err) {
         // Fallback institucional en cliente si no hay conexión local de red
+        const periodo_fallback_iso = fecha_inicio
+          ? obtenerPeriodoCorteDesdeFechaIso(fecha_inicio)
+          : obtenerMesActualLaPaz();
+        const periodo_fallback_nombre = formatearMesInstitucional(periodo_fallback_iso);
+        const fecha_base_fallback = fecha_inicio || obtenerHoyLaPaz();
         return {
           becario: {
             id: id_estudiante,
@@ -239,7 +246,7 @@ export function HistorialParadasEstudiante({
             {
               id: 101,
               solicitud_id: 1,
-              fecha: "2026-10-02",
+              fecha: fecha_base_fallback,
               dia_semana: "Viernes",
               tramo: "ida",
               origen: "La Ceja - Calle 1",
@@ -250,12 +257,12 @@ export function HistorialParadasEstudiante({
               tipo_actividad: "Prácticas",
               apoyo_realizado: "Conciliación de expedientes de cartera crediticia",
               tarifa: 3.5,
-              periodo: "Octubre 2026",
+              periodo: periodo_fallback_nombre,
             },
             {
               id: 102,
               solicitud_id: 1,
-              fecha: "2026-10-02",
+              fecha: fecha_base_fallback,
               dia_semana: "Viernes",
               tramo: "vuelta",
               origen: "Pérez Velasco",
@@ -266,12 +273,12 @@ export function HistorialParadasEstudiante({
               tipo_actividad: "Prácticas",
               apoyo_realizado: "Retorno de jornada vespertina institucional",
               tarifa: 3.5,
-              periodo: "Octubre 2026",
+              periodo: periodo_fallback_nombre,
             },
             {
               id: 105,
               solicitud_id: 1,
-              fecha: "2026-10-09",
+              fecha: fecha_base_fallback,
               dia_semana: "Viernes",
               tramo: "ida",
               origen: "Obelisco - Mariscal Santa Cruz",
@@ -282,12 +289,12 @@ export function HistorialParadasEstudiante({
               tipo_actividad: "Prácticas",
               apoyo_realizado: "Asistencia y apoyo logístico en sede institucional",
               tarifa: 3.0,
-              periodo: "Octubre 2026",
+              periodo: periodo_fallback_nombre,
             },
             {
               id: 106,
               solicitud_id: 1,
-              fecha: "2026-10-09",
+              fecha: fecha_base_fallback,
               dia_semana: "Viernes",
               tramo: "vuelta",
               origen: "San Jorge - Av. Arce",
@@ -298,12 +305,12 @@ export function HistorialParadasEstudiante({
               tipo_actividad: "Prácticas",
               apoyo_realizado: "Retorno de jornada de prácticas en sede institucional",
               tarifa: 3.0,
-              periodo: "Octubre 2026",
+              periodo: periodo_fallback_nombre,
             },
             {
               id: 107,
               solicitud_id: 1,
-              fecha: "2026-10-13",
+              fecha: fecha_base_fallback,
               dia_semana: "Martes",
               tramo: "ida",
               origen: "Plaza San Francisco",
@@ -314,12 +321,12 @@ export function HistorialParadasEstudiante({
               tipo_actividad: "Prácticas",
               apoyo_realizado: "Atención a usuarios y verificación de solicitudes",
               tarifa: 1.5,
-              periodo: "Octubre 2026",
+              periodo: periodo_fallback_nombre,
             },
             {
               id: 108,
               solicitud_id: 1,
-              fecha: "2026-10-13",
+              fecha: fecha_base_fallback,
               dia_semana: "Martes",
               tramo: "vuelta",
               origen: "Miraflores - Plaza Triangular",
@@ -330,7 +337,7 @@ export function HistorialParadasEstudiante({
               tipo_actividad: "Prácticas",
               apoyo_realizado: "Retorno de asignación en consultorio",
               tarifa: 1.5,
-              periodo: "Octubre 2026",
+              periodo: periodo_fallback_nombre,
             },
           ],
         };
@@ -380,7 +387,9 @@ export function HistorialParadasEstudiante({
       toast.info("Generando expediente mensual de recorridos con Puppeteer...", {
         description: "Compilando kárdex oficial con trazabilidad de sistema.",
       });
-      const mes_param = fecha_inicio ? fecha_inicio.substring(0, 7) : obtenerMesActualLaPaz();
+      const mes_param = fecha_inicio
+        ? obtenerPeriodoCorteDesdeFechaIso(fecha_inicio)
+        : obtenerMesActualLaPaz();
       const blob = await clienteApi.descargarBlob(
         `/pdf/recorridos-estudiante/${id_estudiante}?mes=${mes_param}`
       );

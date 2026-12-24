@@ -58,6 +58,8 @@ import { clienteApi } from "@/lib/cliente-api";
 import { descargarPdfConResiliencia } from "@/lib/generador-pdf-cliente";
 import { exportarFormularioContabilidadRsdExcel } from "@/lib/generador-excel-cliente";
 import {
+  formatearMesInstitucional,
+  obtenerHoyLaPaz,
   obtenerMesActualLaPaz,
   obtenerRangoMesActualLaPaz,
 } from "@/lib/fechas-institucionales";
@@ -520,7 +522,7 @@ export function AprobacionPasajes() {
             const id_becario = Number(item.becario_id || item.becario?.id || 0);
             const recorridos_mapeados: RecorridoItem[] = (item.recorridos || []).map((r: any) => ({
               id: r.id,
-              fecha: r.fecha ? String(r.fecha).split("T")[0] : "2026-03-10",
+              fecha: r.fecha ? String(r.fecha).split("T")[0] : obtenerHoyLaPaz(),
               tramo: (r.tramo || "ida") as "ida" | "vuelta",
               origen: r.origen || "Origen",
               destino: r.destino || "Destino",
@@ -586,7 +588,7 @@ export function AprobacionPasajes() {
               supervisor_id: item.becario?.supervisor_id ?? item.becario?.supervisor?.id ?? item.supervisor_id ?? null,
               supervisor_correo: item.becario?.supervisor?.correo ?? item.becario?.supervisor?.usuario?.correo ?? null,
               apoyo_resumen: item.apoyo_realizado || "Actividades de apoyo institucional preprofesional",
-              periodo: item.periodo || "Marzo 2026",
+              periodo: item.periodo || formatearMesInstitucional(obtenerMesActualLaPaz()),
               tipo_actividad: item.tipo_actividad || "Prácticas",
               monto_total_centavos: total_centavos,
               monto_devolucion_centavos: devolucion_centavos,
@@ -594,7 +596,7 @@ export function AprobacionPasajes() {
               monto_liquido_pagable_centavos: liquido_centavos,
               estado: (item.estado || "pendiente").toLowerCase() as SolicitudPasajeVista["estado"],
               observaciones: item.observaciones,
-              fecha_envio: item.fecha_envio ? String(item.fecha_envio).split("T")[0] : "2026-03-24",
+              fecha_envio: item.fecha_envio ? String(item.fecha_envio).split("T")[0] : obtenerHoyLaPaz(),
               revisado_por_supervisor: Boolean(item.revisado_por_supervisor || item.estado === "revisado_supervisor"),
               supervisor_revisor: item.supervisor_revisor || item.supervisor?.nombre || null,
               fecha_revision_supervisor: item.fecha_revision_supervisor ? String(item.fecha_revision_supervisor).split("T")[0] : null,

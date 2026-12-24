@@ -13,6 +13,7 @@ import {
   formatearHorasDecimalAHhmmss,
   obtenerMesActualLaPaz,
   obtenerPartesFechaLaPaz,
+  obtenerPeriodoCorteDesdeFechaIso,
   obtenerRangoAnioActualLaPaz,
   obtenerRangoMesActualLaPaz,
   obtenerRangoSemestreActualLaPaz,
@@ -539,7 +540,9 @@ export function PanelControlVista() {
   const [evaluaciones_completadas_api, set_evaluaciones_completadas_api] = useState<number>(0);
   const [presupuesto_80_reembolso, set_presupuesto_80_reembolso] = useState<number>(0);
   const [presupuesto_limite, set_presupuesto_limite] = useState<number>(10000);
-  const [tendencia_horas_api, set_tendencia_horas_api] = useState<{ mes: string; horas: number }[] | null>(null);
+  const [tendencia_horas_api, set_tendencia_horas_api] = useState<
+    { mes: string; periodo?: string; anio?: number; horas: number }[] | null
+  >(null);
   const [porcentaje_asistencia_api, set_porcentaje_asistencia_api] = useState<number | null>(null);
   const [dias_permiso_compensados, set_dias_permiso_compensados] = useState<number>(0);
 
@@ -571,7 +574,7 @@ export function PanelControlVista() {
         dias_permiso_aprobado?: number;
         metricas_generales?: { total_becarios_activos?: number };
         presupuesto_80?: { total_reembolso_80?: number; limite_mensual_institucional?: number };
-        tendencia_horas?: { mes: string; horas: number }[];
+        tendencia_horas?: { mes: string; periodo?: string; anio?: number; horas: number }[];
       }>(`/dashboard/estadisticas?fecha_inicio=${inicio}&fecha_fin=${fin}`);
 
       if (respuesta) {
@@ -847,67 +850,124 @@ export function PanelControlVista() {
   const cantidad_becarios_objetivo = es_mentor ? becarios_designados.length : total_becarios_api;
   const meta_mensual_dinamica = cantidad_becarios_objetivo * 36;
 
-  // Cálculo Dinámico y Reactivo de Horas según Filtro de Fechas
+  // Cálculo Dinámico y Reactivo de Horas según Filtro de Fechas (corte bancario 25–24 sin mezclar años)
   const datos_grafico_horas = useMemo(() => {
-    const obtenerHorasMes = (mes_corto: string) => {
-      const api_match = tendencia_horas_api?.find((t) =>
-        t.mes?.toLowerCase().startsWith(mes_corto.toLowerCase())
+    const tiene_etiqueta_periodo = Boolean(
+      tendencia_horas_api?.some(
+        (t) => Boolean(t.periodo) || typeof t.anio === "number" || /\d{4}/.test(t.mes || "")
+      )
+    );
+
+    const obtenerHorasPeriodo = (periodo_iso: string, mes_corto: string) => {
+      if (!tendencia_horas_api || tendencia_horas_api.length === 0) return 0;
+      const ano_objetivo = Number(periodo_iso.slice(0, 4));
+      const mes_corto_lower = mes_corto.toLowerCase();
+
+      const por_periodo = tendencia_horas_api.find((t) => t.periodo === periodo_iso);
+      if (por_periodo) return Number(por_periodo.horas || 0);
+
+      const por_anio_y_mes = tendencia_horas_api.find(
+        (t) =>
+          typeof t.anio === "number" &&
+          t.anio === ano_objetivo &&
+          (t.mes || "").toLowerCase().startsWith(mes_corto_lower)
+      );
+      if (por_anio_y_mes) return Number(por_anio_y_mes.horas || 0);
+
+      const por_texto_con_anio = tendencia_horas_api.find((t) => {
+        const m_txt = (t.mes || "").toLowerCase();
+        return m_txt.startsWith(mes_corto_lower) && m_txt.includes(String(ano_objetivo));
+      });
+      if (por_texto_con_anio) return Number(por_texto_con_anio.horas || 0);
+
+      if (tiene_etiqueta_periodo) {
+        return 0;
+      }
+
+      const api_match = tendencia_horas_api.find((t) =>
+        (t.mes || "").toLowerCase().startsWith(mes_corto_lower)
       );
       return api_match ? Number(api_match.horas || 0) : 0;
     };
 
-    if (vista_anual) {
-      return MESES_ANIO_BASE.map((m) => ({
-        mes: m.mes_corto,
-        horas: obtenerHorasMes(m.mes_corto),
-        meta: meta_mensual_dinamica,
-        periodo_nombre: m.mes_nombre,
-      }));
-    }
-
     const d_inicio = parsearFechaCadena(fecha_inicio);
     const d_fin = parsearFechaCadena(fecha_fin);
+
+    if (vista_anual) {
+      const ano_ref = d_inicio.getFullYear();
+      return MESES_ANIO_BASE.map((m) => {
+        const periodo_iso = `${ano_ref}-${String(m.mes_num).padStart(2, "0")}`;
+        return {
+          mes: m.mes_corto,
+          horas: obtenerHorasPeriodo(periodo_iso, m.mes_corto),
+          meta: meta_mensual_dinamica,
+          periodo_nombre: `${m.mes_nombre} ${ano_ref}`,
+        };
+      });
+    }
+
     const diff_dias = Math.max(1, Math.round((d_fin.getTime() - d_inicio.getTime()) / (1000 * 3600 * 24)));
 
     if (tipo_rango === "este_mes" || diff_dias <= 35) {
-      const mes_idx =
+      const periodo_iso =
         tipo_rango === "este_mes"
-          ? Math.max(0, Number(obtenerMesActualLaPaz().slice(5, 7)) - 1)
-          : d_inicio.getMonth();
+          ? obtenerMesActualLaPaz()
+          : obtenerPeriodoCorteDesdeFechaIso(fecha_inicio || fecha_fin);
+      const ano_periodo = Number(periodo_iso.slice(0, 4));
+      const mes_idx = Math.max(0, Number(periodo_iso.slice(5, 7)) - 1);
       const mes_obj = MESES_ANIO_BASE[mes_idx] || MESES_ANIO_BASE[9];
-      const horas_mes = obtenerHorasMes(mes_obj.mes_corto);
+      const horas_mes = obtenerHorasPeriodo(periodo_iso, mes_obj.mes_corto);
       const meta_sem = Math.round(meta_mensual_dinamica / 4);
       return mes_obj.semanas.map((etiqueta, idx) => ({
         mes: etiqueta,
         horas: idx === 0 ? horas_mes : 0,
         meta: meta_sem,
-        periodo_nombre: `${mes_obj.mes_nombre} · ${etiqueta}`,
+        periodo_nombre: `${mes_obj.mes_nombre} ${ano_periodo} · ${etiqueta}`,
       }));
     }
 
-    const anio_inicio = d_inicio.getFullYear();
-    const anio_fin = d_fin.getFullYear();
-    const mes_inicio = d_inicio.getMonth() + 1;
-    const mes_fin = d_fin.getMonth() + 1;
+    const periodo_inicio_iso = obtenerPeriodoCorteDesdeFechaIso(fecha_inicio);
+    const periodo_fin_iso = obtenerPeriodoCorteDesdeFechaIso(fecha_fin);
+    const [ano_ini, mes_ini] = periodo_inicio_iso.split("-").map(Number);
+    const [ano_fin, mes_fin] = periodo_fin_iso.split("-").map(Number);
+    const idx_inicio = ano_ini * 12 + (mes_ini - 1);
+    const idx_fin = Math.max(idx_inicio, ano_fin * 12 + (mes_fin - 1));
+    const cruza_anios = ano_ini !== ano_fin;
 
-    let meses_seleccionados: MesHorasDetalle[] = [];
-    if (anio_inicio === anio_fin) {
-      meses_seleccionados = MESES_ANIO_BASE.filter(
-        (m) => m.mes_num >= mes_inicio && m.mes_num <= mes_fin
-      );
-    } else {
-      meses_seleccionados = MESES_ANIO_BASE.filter((m) => m.mes_num >= mes_inicio);
+    const periodos_seleccionados: Array<{
+      periodo_iso: string;
+      ano: number;
+      detalle: MesHorasDetalle;
+    }> = [];
+
+    for (let idx = idx_inicio; idx <= idx_fin; idx += 1) {
+      const ano = Math.floor(idx / 12);
+      const mes_num = (idx % 12) + 1;
+      const detalle = MESES_ANIO_BASE[mes_num - 1];
+      if (!detalle) continue;
+      periodos_seleccionados.push({
+        periodo_iso: `${ano}-${String(mes_num).padStart(2, "0")}`,
+        ano,
+        detalle,
+      });
     }
 
-    if (meses_seleccionados.length === 0) {
-      meses_seleccionados = MESES_ANIO_BASE.slice(6, 12);
+    if (periodos_seleccionados.length === 0) {
+      const ano_fallback = d_inicio.getFullYear();
+      for (const m of MESES_ANIO_BASE.slice(6, 12)) {
+        periodos_seleccionados.push({
+          periodo_iso: `${ano_fallback}-${String(m.mes_num).padStart(2, "0")}`,
+          ano: ano_fallback,
+          detalle: m,
+        });
+      }
     }
 
-    return meses_seleccionados.map((m) => ({
-      mes: m.mes_corto,
-      horas: obtenerHorasMes(m.mes_corto),
+    return periodos_seleccionados.map(({ periodo_iso, ano, detalle }) => ({
+      mes: cruza_anios ? `${detalle.mes_corto} ${String(ano).slice(-2)}` : detalle.mes_corto,
+      horas: obtenerHorasPeriodo(periodo_iso, detalle.mes_corto),
       meta: meta_mensual_dinamica,
-      periodo_nombre: m.mes_nombre,
+      periodo_nombre: `${detalle.mes_nombre} ${ano}`,
     }));
   }, [fecha_inicio, fecha_fin, vista_anual, tipo_rango, tendencia_horas_api, meta_mensual_dinamica]);
 
@@ -1236,7 +1296,7 @@ export function PanelControlVista() {
                     <span className="text-emerald-600 font-bold">
                       {cantidad_becarios_objetivo > 0 ? "100% matriculados" : "Sin registros"}
                     </span>
-                    <span className="text-muted-foreground ml-1">gestión 2026</span>
+                    <span className="text-muted-foreground ml-1">gestión {obtenerMesActualLaPaz().slice(0, 4)}</span>
                   </div>
                   <Progress value={cantidad_becarios_objetivo > 0 ? 100 : 0} className="h-1.5 mt-2 bg-slate-100" />
                 </CardContent>

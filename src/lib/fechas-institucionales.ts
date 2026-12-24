@@ -115,7 +115,8 @@ export function obtenerDiaActualLaPaz(): number {
   return obtenerPartesFechaLaPaz().dia;
 }
 
-export const DIA_CORTE_MENSUAL_BANCARIO = 24;
+export const DIA_CORTE_MENSUAL_BANCARIO = 25;
+export const DIA_ENVIO_PASAJES = 24;
 
 export function obtenerPeriodoCorteDesdeComponentes(
   ano: number,
@@ -147,7 +148,7 @@ export function obtenerMesActualLaPaz(): string {
   return `${corte.ano}-${formatearDosDigitos(corte.mes)}`;
 }
 
-export function esDiaCorteHabilitadoLaPaz(dia_corte = DIA_CORTE_MENSUAL_BANCARIO): boolean {
+export function esDiaCorteHabilitadoLaPaz(dia_corte = DIA_ENVIO_PASAJES): boolean {
   return obtenerDiaActualLaPaz() >= dia_corte;
 }
 
@@ -156,23 +157,43 @@ export function esPeriodoHabilitadoEnvio24LaPaz(
   simular_dia_24 = false
 ): boolean {
   if (simular_dia_24) return true;
-  if (periodo && periodo.trim()) {
-    const parsed_iso = parsearMesIso(periodo);
-    if (parsed_iso) {
-      const apertura = `${parsed_iso.ano}-${formatearDosDigitos(parsed_iso.mes)}-24`;
-      return obtenerHoyLaPaz() >= apertura;
-    }
-    const partes = periodo.trim().split(/\s+/);
-    const ano_sol = Number(partes[partes.length - 1]);
-    const idx_mes = NOMBRES_MESES_LARGO.findIndex(
-      (m) => m.toLowerCase() === (partes[0] || "").toLowerCase()
-    );
-    if (!Number.isNaN(anioValido(ano_sol)) && idx_mes >= 0) {
-      const apertura = `${ano_sol}-${formatearDosDigitos(idx_mes + 1)}-24`;
-      return obtenerHoyLaPaz() >= apertura;
-    }
+  const periodo_objetivo =
+    periodo && periodo.trim() ? periodo.trim() : obtenerMesActualLaPaz();
+  const parsed_iso = parsearMesIso(periodo_objetivo);
+  if (parsed_iso) {
+    const apertura = `${parsed_iso.ano}-${formatearDosDigitos(parsed_iso.mes)}-24`;
+    return obtenerHoyLaPaz() >= apertura;
+  }
+  const partes = periodo_objetivo.split(/\s+/);
+  const ano_sol = Number(partes[partes.length - 1]);
+  const idx_mes = NOMBRES_MESES_LARGO.findIndex(
+    (m) => m.toLowerCase() === (partes[0] || "").toLowerCase()
+  );
+  if (!Number.isNaN(anioValido(ano_sol)) && idx_mes >= 0) {
+    const apertura = `${ano_sol}-${formatearDosDigitos(idx_mes + 1)}-24`;
+    return obtenerHoyLaPaz() >= apertura;
   }
   return esDiaCorteHabilitadoLaPaz();
+}
+
+export function obtenerTextoAperturaPeriodo24(periodo?: string | null): string {
+  const periodo_objetivo =
+    periodo && periodo.trim() ? periodo.trim() : obtenerMesActualLaPaz();
+  const parsed_iso = parsearMesIso(periodo_objetivo);
+  if (parsed_iso) {
+    const nombre_mes = NOMBRES_MESES_LARGO[parsed_iso.mes - 1].toLowerCase();
+    return `24 de ${nombre_mes} ${parsed_iso.ano}`;
+  }
+  const partes = periodo_objetivo.split(/\s+/);
+  const ano_sol = Number(partes[partes.length - 1]);
+  const idx_mes = NOMBRES_MESES_LARGO.findIndex(
+    (m) => m.toLowerCase() === (partes[0] || "").toLowerCase()
+  );
+  if (!Number.isNaN(anioValido(ano_sol)) && idx_mes >= 0) {
+    const nombre_mes = NOMBRES_MESES_LARGO[idx_mes].toLowerCase();
+    return `24 de ${nombre_mes} ${ano_sol}`;
+  }
+  return "24 de cada mes";
 }
 
 function anioValido(val: number): number {
@@ -241,8 +262,8 @@ export function obtenerRangoMes(mes_iso?: string): RangoMesInstitucional {
   const mes_anterior = mes === 1 ? 12 : mes - 1;
   return {
     mes_iso: mes_norm,
-    inicio: `${ano_anterior}-${formatearDosDigitos(mes_anterior)}-24`,
-    fin: `${mes_norm}-23`,
+    inicio: `${ano_anterior}-${formatearDosDigitos(mes_anterior)}-25`,
+    fin: `${mes_norm}-24`,
   };
 }
 
@@ -303,15 +324,27 @@ export function formatearMesInstitucional(
   return base;
 }
 
+export const MES_INICIO_GESTION_INSTITUCIONAL = "2026-03";
+
+function avanzarMesIso(mes_iso: string): string {
+  const parsed = parsearMesIso(mes_iso);
+  if (!parsed) return mes_iso;
+  return parsed.mes === 12
+    ? `${parsed.ano + 1}-01`
+    : `${parsed.ano}-${formatearDosDigitos(parsed.mes + 1)}`;
+}
+
 export function generarMesesGestion(opciones?: {
   desde_mes?: string;
   hasta_mes?: string;
   orden?: "desc" | "asc";
 }): OpcionMesGestion[] {
+  const { dia } = obtenerPartesFechaLaPaz();
   const mes_actual = obtenerMesActualLaPaz();
-  const ano_actual = Number(mes_actual.slice(0, 4));
-  const desde_defecto = ano_actual === 2026 ? "2026-03" : `${ano_actual}-01`;
-  const hasta_defecto = mes_actual > "2026-12" ? mes_actual : "2026-12";
+  const desde_defecto = MES_INICIO_GESTION_INSTITUCIONAL;
+  const mes_tope_dinamico =
+    dia === DIA_ENVIO_PASAJES ? avanzarMesIso(mes_actual) : mes_actual;
+  const hasta_defecto = mes_tope_dinamico > "2026-12" ? mes_tope_dinamico : "2026-12";
 
   const desde = parsearMesIso(opciones?.desde_mes) || parsearMesIso(desde_defecto)!;
   const hasta = parsearMesIso(opciones?.hasta_mes) || parsearMesIso(hasta_defecto)!;
@@ -343,6 +376,17 @@ export function generarMesesGestion(opciones?: {
   }
 
   return orden === "desc" ? lista.reverse() : lista;
+}
+
+export function obtenerEtiquetaRangoGestion(meses?: OpcionMesGestion[]): string {
+  const lista =
+    meses && meses.length > 0 ? [...meses] : generarMesesGestion({ orden: "asc" });
+  lista.sort((a, b) => a.clave.localeCompare(b.clave));
+  const primero = lista[0];
+  const ultimo = lista[lista.length - 1];
+  if (!primero || !ultimo) return formatearMesInstitucional(obtenerMesActualLaPaz());
+  if (primero.clave === ultimo.clave) return primero.etiqueta_larga;
+  return `${primero.etiqueta_larga} a ${ultimo.etiqueta_larga}`;
 }
 
 export function coincideTextoMesPeriodo(

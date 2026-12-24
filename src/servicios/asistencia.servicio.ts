@@ -477,7 +477,7 @@ export interface RespuestaExtractoMensual {
 }
 
 /**
- * Generador determinístico local de extractos mensuales (Marzo 2026 - Diciembre 2026)
+ * Generador determinístico local de extractos mensuales (desde inicio de gestión hasta ciclo actual)
  * Garantiza resiliencia 100% offline y visualización bancaria fiel.
  */
 export function generarExtractoMensualDeterminista(
@@ -601,7 +601,7 @@ export function generarExtractoMensualDeterminista(
 
 /**
  * Consultar extracto mensual de asistencia estilo bancario del becario autenticado o por ID.
- * Implementa resiliencia total con fallback determinístico local de Marzo a Diciembre 2026.
+ * Implementa resiliencia total con fallback determinístico local del histórico de gestión vigente.
  */
 export async function obtenerExtractoMensualAsistencia(
   mes?: string,
