@@ -77,6 +77,7 @@ import { RegistroRecorrido } from "./registro-recorrido";
 import { GestionTarifas } from "./gestion-tarifas";
 import { HistorialParadasEstudiante } from "./historial-paradas-estudiante";
 import { esRecorridoEscuelaLideres } from "./pasajes-vista";
+import { consolidarSolicitudesPorBecario } from "@/lib/consolidacion-pasajes";
 import { RUTAS_API } from "@/servicios/rutas-api.constantes";
 import { SelectorPlanillaDonacion } from "@/components/reportes/selector-planilla-donacion";
 
@@ -97,6 +98,8 @@ export interface RecorridoItem {
 
 export interface SolicitudPasajeVista {
   id: number;
+  solicitud_ids?: number[];
+  periodos?: string[];
   becario_id?: number;
   ci?: string;
   becario_nombre: string;
@@ -490,8 +493,12 @@ export function AprobacionPasajes() {
         description: `Becario: ${item.becario_nombre} · Periodo: ${item.periodo}`,
       });
       const id_becario = item.becario_id || item.id || 1;
-      const endpoint = `/pdf/recorridos-estudiante/${id_becario}?solicitud_id=${item.id}&mes=${encodeURIComponent(item.periodo)}`;
-      const nombre_archivo = `Expediente_Recorridos_${item.becario_nombre.replace(/\s+/g, '_')}_${item.periodo.replace(/\s+/g, '_')}.pdf`;
+      const tiene_varias_solicitudes = (item.solicitud_ids?.length || 1) > 1;
+      const periodo_consulta = item.periodos?.[0] || item.periodo;
+      const endpoint = tiene_varias_solicitudes
+        ? `/pdf/recorridos-estudiante/${id_becario}?mes=${encodeURIComponent(periodo_consulta)}`
+        : `/pdf/recorridos-estudiante/${id_becario}?solicitud_id=${item.id}&mes=${encodeURIComponent(periodo_consulta)}`;
+      const nombre_archivo = `Expediente_Recorridos_${item.becario_nombre.replace(/\s+/g, '_')}_${periodo_consulta.replace(/\s+/g, '_')}.pdf`;
 
       await descargarPdfConResiliencia(
         endpoint,
@@ -617,14 +624,8 @@ export function AprobacionPasajes() {
   useEffect(() => {
     if (solicitudes_servidor && solicitudes_servidor.length > 0) {
       set_solicitudes_locales(solicitudes_servidor);
-      if (id_seleccionado) {
-        const encontrada = solicitudes_servidor.find((s) => s.id === id_seleccionado);
-        if (encontrada) {
-          set_solicitud_seleccionada(encontrada);
-        }
-      }
     }
-  }, [solicitudes_servidor, id_seleccionado]);
+  }, [solicitudes_servidor]);
 
   useEffect(() => {
     invalidar();
@@ -633,12 +634,14 @@ export function AprobacionPasajes() {
   const { es_mentor, filtrarPorMentor } = usarBecariosDesignadosMentor();
 
   const solicitudes = useMemo(
-    () => filtrarPorMentor(solicitudes_locales),
+    () => consolidarSolicitudesPorBecario(filtrarPorMentor(solicitudes_locales)),
     [solicitudes_locales, filtrarPorMentor]
   );
 
   const solicitud_activa: SolicitudPasajeVista | undefined =
-    solicitudes.find((s) => s.id === id_seleccionado) ||
+    solicitudes.find(
+      (s) => s.id === id_seleccionado || (s.solicitud_ids?.includes(id_seleccionado) ?? false)
+    ) ||
     solicitudes[0];
 
   const es_admin = esAdministradorAutenticado(usuario);
@@ -691,29 +694,41 @@ export function AprobacionPasajes() {
     },
   });
 
+  const obtenerIdsGrupoSolicitud = (id: number): number[] => {
+    const grupo = solicitudes.find(
+      (s) => s.id === id || (s.solicitud_ids?.includes(id) ?? false)
+    );
+    if (grupo?.solicitud_ids && grupo.solicitud_ids.length > 0) {
+      return grupo.solicitud_ids;
+    }
+    return [id];
+  };
+
   const manejarRevisarSupervisor = async (id: number) => {
     const nombre_supervisor = usuario?.nombre || "Mentor Diaconía";
     const fecha_actual = new Date().toISOString().split("T")[0];
-    try {
-      await clienteApi.patch(`/api/pasajes/${id}/revisar-supervisor`, {
-        supervisor_id: usuario?.id || 1,
-        observaciones: "Revisado conforme en campo por mentor",
-      });
-      invalidar();
-    } catch {
+    const ids_objetivo = obtenerIdsGrupoSolicitud(id);
+    for (const id_sol of ids_objetivo) {
       try {
-        await clienteApi.patch(`/api/pasajes/${id}`, {
-          estado: "revisado_supervisor",
+        await clienteApi.patch(`/api/pasajes/${id_sol}/revisar-supervisor`, {
+          supervisor_id: usuario?.id || 1,
+          observaciones: "Revisado conforme en campo por mentor",
         });
-        invalidar();
       } catch {
-        // Fallback local
+        try {
+          await clienteApi.patch(`/api/pasajes/${id_sol}`, {
+            estado: "revisado_supervisor",
+          });
+        } catch {
+          // Fallback local
+        }
       }
     }
 
+    const conjunto_ids = new Set(ids_objetivo);
     set_solicitudes_locales((prev) =>
       prev.map((s) =>
-        s.id === id
+        conjunto_ids.has(s.id)
           ? {
               ...s,
               estado: "revisado_supervisor",
@@ -735,26 +750,28 @@ export function AprobacionPasajes() {
   const manejarAprobarAdministracion = async (id: number) => {
     const nombre_admin = usuario?.nombre || "Administración Central";
     const fecha_actual = new Date().toISOString().split("T")[0];
-    try {
-      await clienteApi.patch(`/api/pasajes/${id}/aprobar-administracion`, {
-        administrador_id: usuario?.id || 1,
-        observaciones: "Aprobado oficialmente por Administración",
-      });
-      invalidar();
-    } catch {
+    const ids_objetivo = obtenerIdsGrupoSolicitud(id);
+    for (const id_sol of ids_objetivo) {
       try {
-        await clienteApi.patch(`/api/pasajes/${id}/aprobar`, {
-          supervisor_id: usuario?.id || 1,
+        await clienteApi.patch(`/api/pasajes/${id_sol}/aprobar-administracion`, {
+          administrador_id: usuario?.id || 1,
+          observaciones: "Aprobado oficialmente por Administración",
         });
-        invalidar();
       } catch {
-        // Fallback local
+        try {
+          await clienteApi.patch(`/api/pasajes/${id_sol}/aprobar`, {
+            supervisor_id: usuario?.id || 1,
+          });
+        } catch {
+          // Fallback local
+        }
       }
     }
 
+    const conjunto_ids = new Set(ids_objetivo);
     set_solicitudes_locales((prev) =>
       prev.map((s) =>
-        s.id === id
+        conjunto_ids.has(s.id)
           ? {
               ...s,
               estado: "aprobado_administracion",
@@ -797,16 +814,20 @@ export function AprobacionPasajes() {
       return;
     }
 
+    const ids_objetivo = obtenerIdsGrupoSolicitud(solicitud_activa.id);
     try {
-      await clienteApi.patch(`/api/pasajes/${solicitud_activa.id}/rechazar`, {
-        supervisor_id: usuario?.id || 1,
-        observaciones: texto_observacion.trim(),
-      });
+      for (const id_sol of ids_objetivo) {
+        await clienteApi.patch(`/api/pasajes/${id_sol}/rechazar`, {
+          supervisor_id: usuario?.id || 1,
+          observaciones: texto_observacion.trim(),
+        });
+      }
       invalidar();
     } catch {
+      const conjunto_ids = new Set(ids_objetivo);
       set_solicitudes_locales((prev) =>
         prev.map((s) =>
-          s.id === solicitud_activa.id
+          conjunto_ids.has(s.id)
             ? { ...s, estado: "rechazado", observaciones: texto_observacion.trim() }
             : s
         )
@@ -835,11 +856,19 @@ export function AprobacionPasajes() {
         });
         set_recorrido_para_eliminar(null);
       } else if (solicitud_para_eliminar) {
-        await clienteApi.delete(`/api/pasajes/${solicitud_para_eliminar.id}`);
+        const ids_a_eliminar =
+          solicitud_para_eliminar.solicitud_ids &&
+          solicitud_para_eliminar.solicitud_ids.length > 0
+            ? solicitud_para_eliminar.solicitud_ids
+            : [solicitud_para_eliminar.id];
+        for (const id_sol of ids_a_eliminar) {
+          await clienteApi.delete(`/api/pasajes/${id_sol}`);
+        }
+        const conjunto_eliminados = new Set(ids_a_eliminar);
         set_solicitudes_locales((prev) =>
-          prev.filter((s) => s.id !== solicitud_para_eliminar.id)
+          prev.filter((s) => !conjunto_eliminados.has(s.id))
         );
-        if (solicitud_seleccionada?.id === solicitud_para_eliminar.id) {
+        if (solicitud_seleccionada && conjunto_eliminados.has(solicitud_seleccionada.id)) {
           set_solicitud_seleccionada(null);
         }
         toast.success("Solicitud de pasajes eliminada", {
@@ -1646,7 +1675,7 @@ export function AprobacionPasajes() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-100 text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                    <tr className="border-b border-slate-100 text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400 whitespace-nowrap">
                       <th className="py-3 px-6">BECARIO</th>
                       <th className="py-3 px-4">UNIDAD</th>
                       <th className="py-3 px-4">ACTIVIDAD</th>
@@ -1677,7 +1706,7 @@ export function AprobacionPasajes() {
 
                         return (
                           <tr
-                            key={item.id}
+                            key={item.becario_id ? `becario-${item.becario_id}` : `solicitud-${item.id}`}
                             onClick={() => {
                               set_id_seleccionado(item.id);
                               if (!vista_dividida) {
@@ -1690,27 +1719,27 @@ export function AprobacionPasajes() {
                                 : "hover:bg-slate-50/50"
                             }`}
                           >
-                            {/* BECARIO CON AVATAR */}
-                            <td className="py-3.5 px-6">
-                              <div className="flex items-center gap-3">
+                            {/* BECARIO CON AVATAR (SIEMPRE 1 SOLA FILA POR BECARIO) */}
+                            <td className="py-3 px-6 whitespace-nowrap">
+                              <div className="flex items-center gap-2.5">
                                 <div className="w-8 h-8 rounded-full bg-[#0369A1] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
                                   {item.iniciales}
                                 </div>
-                                <span className="font-semibold text-xs text-[#0F172A] leading-tight">
+                                <span className="font-semibold text-xs text-[#0F172A] whitespace-nowrap">
                                   {item.becario_nombre}
                                 </span>
                               </div>
                             </td>
 
                             {/* UNIDAD */}
-                            <td className="py-3.5 px-4 text-xs text-slate-600">
+                            <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
                               {item.unidad}
                             </td>
 
                             {/* ACTIVIDAD */}
-                            <td className="py-3.5 px-4">
+                            <td className="py-3 px-4 whitespace-nowrap">
                               <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${
                                   item.tipo_actividad === "Escuela de Líderes"
                                     ? "bg-amber-50 text-amber-800 border-amber-200"
                                     : item.tipo_actividad === "Acciones de Servicio"
@@ -1723,49 +1752,49 @@ export function AprobacionPasajes() {
                             </td>
 
                             {/* RECORRIDOS */}
-                            <td className="py-3.5 px-4 text-xs font-mono text-slate-600 text-center">
+                            <td className="py-3 px-4 text-xs font-mono text-slate-600 text-center whitespace-nowrap">
                               {item.recorridos.length}
                             </td>
 
                             {/* TOTAL (100%) */}
-                            <td className="py-3.5 px-4 text-xs font-mono text-slate-700 whitespace-nowrap">
+                            <td className="py-3 px-4 text-xs font-mono text-slate-700 whitespace-nowrap">
                               Bs {(item.monto_total_centavos / 100).toFixed(2)}
                             </td>
 
                             {/* 80% RECONOCIDO */}
-                            <td className="py-3.5 px-4 text-xs font-mono font-bold text-[#D97706] whitespace-nowrap">
+                            <td className="py-3 px-4 text-xs font-mono font-bold text-[#D97706] whitespace-nowrap">
                               Bs {monto_80_bs.toFixed(2)}
                             </td>
 
                             {/* LÍQUIDO PAGABLE (NETO RSD) */}
-                            <td className="py-3.5 px-4 text-xs font-mono font-extrabold text-emerald-700 whitespace-nowrap">
+                            <td className="py-3 px-4 text-xs font-mono font-extrabold text-emerald-700 whitespace-nowrap">
                               Bs {liquido_pagable.toFixed(2)}
                             </td>
 
                             {/* ESTADO CON PUNTO */}
-                            <td className="py-3.5 px-4">
+                            <td className="py-3 px-4 whitespace-nowrap">
                               {es_borrador ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#007BBE] border border-[#00ABBD]/30 shadow-2xs">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#007BBE] border border-[#00ABBD]/30 shadow-2xs whitespace-nowrap">
                                   <span className="w-1.5 h-1.5 rounded-full bg-[#007BBE] animate-pulse" />
                                   En Curso (APK)
                                 </span>
                               ) : es_pendiente ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[#FBF4E4] text-[#92400E] border border-[#FDE68A]">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[#FBF4E4] text-[#92400E] border border-[#FDE68A] whitespace-nowrap">
                                   <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
                                   Pendiente
                                 </span>
                               ) : es_revisado ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-sky-50 text-sky-800 border border-sky-300">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-sky-50 text-sky-800 border border-sky-300 whitespace-nowrap">
                                   <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
                                   Revisado Ment.
                                 </span>
                               ) : es_aprobado ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[#DCFCE7] text-[#15803D] border border-[#86EFAC]">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[#DCFCE7] text-[#15803D] border border-[#86EFAC] whitespace-nowrap">
                                   <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A]" />
                                   Aprobado Admin
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
                                   <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
                                   Observado
                                 </span>
