@@ -212,6 +212,23 @@ export function DialogoDocumentosBecario({
                     <Eye className="w-3.5 h-3.5 text-[#00ABBD]" />
                     <span>Ver Carnet</span>
                   </Button>
+
+                  {(carnet_nombre || carnet_url) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        set_carnet_url("");
+                        set_carnet_nombre("");
+                        toast.info("Cédula de Identidad retirada. Guarda los cambios para confirmar.");
+                      }}
+                      className="h-8 px-2.5 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700 font-semibold rounded-lg flex items-center gap-1 cursor-pointer"
+                      title="Borrar Carnet cargado"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Borrar</span>
+                    </Button>
+                  )}
                 </div>
 
                 {carnet_nombre && (
@@ -280,6 +297,23 @@ export function DialogoDocumentosBecario({
                     <Eye className="w-3.5 h-3.5 text-[#00ABBD]" />
                     <span>Ver Kárdex</span>
                   </Button>
+
+                  {(kardex_nombre || kardex_url) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        set_kardex_url("");
+                        set_kardex_nombre("");
+                        toast.info("Kárdex retirado. Guarda los cambios para confirmar.");
+                      }}
+                      className="h-8 px-2.5 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700 font-semibold rounded-lg flex items-center gap-1 cursor-pointer"
+                      title="Borrar Kárdex cargado"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Borrar</span>
+                    </Button>
+                  )}
                 </div>
 
                 {kardex_nombre && (

@@ -2166,9 +2166,26 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                       className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10"
                     />
                     {archivo_record_nombre ? (
-                      <div className="flex items-center justify-between text-xs font-bold text-emerald-800">
-                        <span className="truncate max-w-[280px]">{archivo_record_nombre}</span>
-                        <Badge variant="outline" className="text-[10px] border-emerald-300">Listo</Badge>
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-800">
+                        <span className="truncate max-w-[240px]">{archivo_record_nombre}</span>
+                        <div className="flex items-center gap-1.5 relative z-20 shrink-0">
+                          <Badge variant="outline" className="text-[10px] border-emerald-300">Listo</Badge>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              set_archivo_record_nombre("");
+                              set_archivo_record_url("");
+                              set_archivo_record_tamano("");
+                              toast.info("Récord Académico retirado.");
+                            }}
+                            className="p-1 rounded-md text-rose-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                            title="Borrar Récord Académico adjunto"
+                            aria-label="Borrar Récord Académico adjunto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <div className="py-2 text-muted-foreground text-xs">
@@ -2192,9 +2209,26 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                       className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10"
                     />
                     {archivo_historial_nombre ? (
-                      <div className="flex items-center justify-between text-xs font-bold text-emerald-800">
-                        <span className="truncate max-w-[280px]">{archivo_historial_nombre}</span>
-                        <Badge variant="outline" className="text-[10px] border-emerald-300">Listo</Badge>
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-800">
+                        <span className="truncate max-w-[240px]">{archivo_historial_nombre}</span>
+                        <div className="flex items-center gap-1.5 relative z-20 shrink-0">
+                          <Badge variant="outline" className="text-[10px] border-emerald-300">Listo</Badge>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              set_archivo_historial_nombre("");
+                              set_archivo_historial_url("");
+                              set_archivo_historial_tamano("");
+                              toast.info("Historial Académico retirado.");
+                            }}
+                            className="p-1 rounded-md text-rose-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                            title="Borrar Historial Académico adjunto"
+                            aria-label="Borrar Historial Académico adjunto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <div className="py-2 text-muted-foreground text-xs">

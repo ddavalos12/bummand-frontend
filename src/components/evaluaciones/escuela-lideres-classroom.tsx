@@ -61,6 +61,15 @@ import {
   DialogBody,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { clienteApi, ErrorApi } from "@/lib/cliente-api";
 import {
@@ -82,6 +91,14 @@ export interface EnlaceLecturaTarea {
   url: string;
 }
 
+export interface ArchivoEvidenciaTarea {
+  id: string;
+  url: string;
+  nombre: string;
+  tamano?: string | null;
+  fecha_subida?: string | null;
+}
+
 export interface TareaCetiCanonica {
   id: number;
   entrega_id?: number | null;
@@ -98,6 +115,7 @@ export interface TareaCetiCanonica {
   archivo_nombre?: string;
   archivo_url?: string;
   archivo_tamano?: string;
+  archivos_evidencia?: ArchivoEvidenciaTarea[];
   fecha_entrega?: string;
   comentario_estudiante?: string;
   calificacion_100?: number;
@@ -133,11 +151,68 @@ interface EntregaBecarioTareaItem {
   archivo_url: string | null;
   archivo_nombre: string | null;
   archivo_tamano: string | null;
+  archivos_evidencia: ArchivoEvidenciaTarea[];
   comentario_becario: string | null;
   calificacion_100: number | null;
   comentario_revisor: string | null;
   fecha_entrega: string | null;
   fecha_revision: string | null;
+}
+
+interface SolicitudEliminacionPdfClassroom {
+  tipo: "uno" | "todos";
+  tarea_numero: number;
+  becario_id: number;
+  becario_nombre: string;
+  archivo_id?: string;
+  archivo_url?: string;
+  archivo_nombre?: string;
+  cantidad_archivos?: number;
+}
+
+function normalizarArchivosEvidenciaRespuesta(item: any): ArchivoEvidenciaTarea[] {
+  const crudos = Array.isArray(item?.archivos_evidencia)
+    ? item.archivos_evidencia
+    : [];
+  const lista: ArchivoEvidenciaTarea[] = [];
+  const urls_vistas = new Set<string>();
+  for (let idx = 0; idx < crudos.length; idx++) {
+    const a = crudos[idx];
+    const url = typeof a?.url === "string" ? a.url.trim() : "";
+    if (!url || urls_vistas.has(url)) continue;
+    urls_vistas.add(url);
+    lista.push({
+      id:
+        typeof a.id === "string" && a.id.trim()
+          ? a.id.trim()
+          : `ev-${idx}-${url.slice(-8)}`,
+      url,
+      nombre:
+        typeof a.nombre === "string" && a.nombre.trim()
+          ? a.nombre.trim()
+          : "Evidencia.pdf",
+      tamano: a.tamano ?? null,
+      fecha_subida: a.fecha_subida ? String(a.fecha_subida).substring(0, 10) : null,
+    });
+  }
+  if (lista.length === 0) {
+    const url_unica = item?.archivo_url || item?.archivo_evidencia_url;
+    if (typeof url_unica === "string" && url_unica.trim()) {
+      lista.push({
+        id: `legacy-${item?.entrega_id ?? item?.id ?? 0}`,
+        url: url_unica.trim(),
+        nombre:
+          item?.archivo_nombre ||
+          item?.nombre_archivo ||
+          "Evidencia.pdf",
+        tamano: item?.archivo_tamano || item?.tamano_archivo || null,
+        fecha_subida: item?.fecha_entrega
+          ? String(item.fecha_entrega).substring(0, 10)
+          : null,
+      });
+    }
+  }
+  return lista;
 }
 
 interface ArchivoEnColaMasiva {
@@ -463,6 +538,9 @@ export function EscuelaLideresClassroom({
     calificados: number;
   } | null>(null);
   const [subiendo_becario_fila_id, set_subiendo_becario_fila_id] = useState<number | null>(null);
+  const [eliminacion_pdf_pendiente, set_eliminacion_pdf_pendiente] =
+    useState<SolicitudEliminacionPdfClassroom | null>(null);
+  const [eliminando_pdf_classroom, set_eliminando_pdf_classroom] = useState<boolean>(false);
 
   // Carga desde el backend (catálogo global + entregas del becario seleccionado)
   const cargarTareas = useCallback(async () => {
@@ -521,8 +599,12 @@ export function EscuelaLideresClassroom({
           const num = Number(item.numero ?? item.tarea_numero ?? idx + 1);
           const base = mapa_base.get(num);
           const ponderacion_max = Number(item.ponderacion ?? item.ponderacion_maxima ?? base?.ponderacion ?? 8.33);
+          const archivos_evidencia = normalizarArchivosEvidenciaRespuesta(item);
           const tiene_entrega_real = Boolean(
-            item.entrega_id || item.archivo_evidencia_url || item.archivo_url
+            item.entrega_id ||
+              item.archivo_evidencia_url ||
+              item.archivo_url ||
+              archivos_evidencia.length > 0
           );
 
           let calificacion_100: number | undefined = item.calificacion_100;
@@ -573,17 +655,21 @@ export function EscuelaLideresClassroom({
               ? [{ titulo: "Enlace de Lectura", url: item.enlace_lectura }]
               : base?.enlaces_lectura || [],
             archivo_nombre:
+              archivos_evidencia[0]?.nombre ||
               item.archivo_nombre ||
               item.nombre_archivo ||
               (es_pendiente_real ? undefined : base?.archivo_nombre),
             archivo_url:
+              archivos_evidencia[0]?.url ||
               item.archivo_url ||
               item.archivo_evidencia_url ||
               (es_pendiente_real ? undefined : base?.archivo_url),
             archivo_tamano:
+              archivos_evidencia[0]?.tamano ||
               item.archivo_tamano ||
               item.tamano_archivo ||
               (es_pendiente_real ? undefined : base?.archivo_tamano),
+            archivos_evidencia,
             fecha_entrega: item.fecha_entrega
               ? String(item.fecha_entrega).substring(0, 10)
               : es_pendiente_real
@@ -1206,29 +1292,45 @@ export function EscuelaLideresClassroom({
           set_periodo_id_masivo(Number(respuesta.periodo_id));
         }
         const lista = Array.isArray(respuesta?.entregas) ? respuesta.entregas : [];
-        const normalizadas: EntregaBecarioTareaItem[] = lista.map((item: any) => ({
-          becario_id: Number(item.becario_id),
-          nombre_completo: item.nombre_completo || `Becario #${item.becario_id}`,
-          ci: item.ci || "",
-          carrera: item.carrera || "BUMAND",
-          entrega_id: item.entrega_id ?? null,
-          estado: (item.estado || "pendiente") as EntregaBecarioTareaItem["estado"],
-          archivo_url: item.archivo_url || item.archivo_evidencia_url || null,
-          archivo_nombre: item.archivo_nombre || item.nombre_archivo || null,
-          archivo_tamano: item.archivo_tamano || item.tamano_archivo || null,
-          comentario_becario: item.comentario_becario || null,
-          calificacion_100:
-            item.calificacion_100 !== null && item.calificacion_100 !== undefined
-              ? Number(item.calificacion_100)
+        const normalizadas: EntregaBecarioTareaItem[] = lista.map((item: any) => {
+          const archivos_evidencia = normalizarArchivosEvidenciaRespuesta(item);
+          return {
+            becario_id: Number(item.becario_id),
+            nombre_completo: item.nombre_completo || `Becario #${item.becario_id}`,
+            ci: item.ci || "",
+            carrera: item.carrera || "BUMAND",
+            entrega_id: item.entrega_id ?? null,
+            estado: (item.estado || "pendiente") as EntregaBecarioTareaItem["estado"],
+            archivo_url:
+              archivos_evidencia[0]?.url ||
+              item.archivo_url ||
+              item.archivo_evidencia_url ||
+              null,
+            archivo_nombre:
+              archivos_evidencia[0]?.nombre ||
+              item.archivo_nombre ||
+              item.nombre_archivo ||
+              null,
+            archivo_tamano:
+              archivos_evidencia[0]?.tamano ||
+              item.archivo_tamano ||
+              item.tamano_archivo ||
+              null,
+            archivos_evidencia,
+            comentario_becario: item.comentario_becario || null,
+            calificacion_100:
+              item.calificacion_100 !== null && item.calificacion_100 !== undefined
+                ? Number(item.calificacion_100)
+                : null,
+            comentario_revisor: item.comentario_revisor || null,
+            fecha_entrega: item.fecha_entrega
+              ? String(item.fecha_entrega).substring(0, 10)
               : null,
-          comentario_revisor: item.comentario_revisor || null,
-          fecha_entrega: item.fecha_entrega
-            ? String(item.fecha_entrega).substring(0, 10)
-            : null,
-          fecha_revision: item.fecha_revision
-            ? String(item.fecha_revision).substring(0, 10)
-            : null,
-        }));
+            fecha_revision: item.fecha_revision
+              ? String(item.fecha_revision).substring(0, 10)
+              : null,
+          };
+        });
         set_entregas_masivas(normalizadas);
       } catch (error) {
         toast.error("No se pudo cargar el control de entregas de la tarea", {
@@ -1248,6 +1350,7 @@ export function EscuelaLideresClassroom({
             archivo_url: null,
             archivo_nombre: null,
             archivo_tamano: null,
+            archivos_evidencia: [],
             comentario_becario: null,
             calificacion_100: null,
             comentario_revisor: null,
@@ -1504,18 +1607,25 @@ export function EscuelaLideresClassroom({
 
   const subirPdfIndividualEnFilaMasiva = async (
     fila: EntregaBecarioTareaItem,
-    archivo: File
+    archivos_entrada: FileList | File[]
   ) => {
     if (!tarea_masiva_activa) return;
-    if (archivo.size > 25 * 1024 * 1024) {
-      toast.error("El archivo no debe exceder 25 MB.");
-      return;
+    const lista = Array.from(archivos_entrada);
+    if (lista.length === 0) return;
+
+    const validos = lista.filter((a) => a.size <= 25 * 1024 * 1024);
+    const omitidos = lista.length - validos.length;
+    if (omitidos > 0) {
+      toast.warning(`${omitidos} archivo(s) superan 25 MB y fueron omitidos.`);
     }
+    if (validos.length === 0) return;
 
     set_subiendo_becario_fila_id(fila.becario_id);
     try {
       const form_data = new FormData();
-      form_data.append("archivo", archivo);
+      for (const archivo of validos) {
+        form_data.append("archivos", archivo);
+      }
       form_data.append("becario_id", String(fila.becario_id));
       form_data.append("periodo_id", String(periodo_id_masivo));
       form_data.append(
@@ -1526,19 +1636,27 @@ export function EscuelaLideresClassroom({
       await clienteApi.post(
         `/evaluaciones/escuela-lideres/tarea/${tarea_masiva_activa.numero}/evidencia`,
         form_data,
-        { tiempo_espera_ms: 45000, reintentos: 0 }
+        { tiempo_espera_ms: 60000, reintentos: 0 }
       );
 
-      toast.success(`PDF guardado para ${fila.nombre_completo}`, {
-        description: `Archivo "${archivo.name}" registrado en Tarea #${tarea_masiva_activa.numero}.`,
-      });
+      toast.success(
+        validos.length === 1
+          ? `PDF añadido para ${fila.nombre_completo}`
+          : `${validos.length} PDFs añadidos para ${fila.nombre_completo}`,
+        {
+          description:
+            validos.length === 1
+              ? `Archivo "${validos[0].name}" registrado en Tarea #${tarea_masiva_activa.numero}.`
+              : `Todos los archivos quedaron guardados en Cloudflare R2 para Tarea #${tarea_masiva_activa.numero}.`,
+        }
+      );
 
       await Promise.all([
         cargarEntregasTareaMasiva(tarea_masiva_activa.numero),
         cargarTareas(),
       ]);
     } catch (error) {
-      toast.error(`Error al subir PDF de ${fila.nombre_completo}`, {
+      toast.error(`Error al subir PDF(s) de ${fila.nombre_completo}`, {
         description: extraerMensajeError(error, "No se pudo subir el documento."),
       });
     } finally {
@@ -1546,22 +1664,100 @@ export function EscuelaLideresClassroom({
     }
   };
 
+  const ejecutarEliminacionPdfClassroom = async () => {
+    if (!eliminacion_pdf_pendiente) return;
+    set_eliminando_pdf_classroom(true);
+    try {
+      const { tipo, tarea_numero, becario_id, becario_nombre, archivo_id, archivo_url, archivo_nombre } =
+        eliminacion_pdf_pendiente;
+
+      let respuesta: any = null;
+      if (tipo === "uno") {
+        const params = new URLSearchParams();
+        if (archivo_id) params.set("archivo_id", archivo_id);
+        if (archivo_url) params.set("url", archivo_url);
+        params.set("periodo_id", String(periodo_id_masivo));
+        respuesta = await clienteApi.delete(
+          `/evaluaciones/escuela-lideres/tarea/${tarea_numero}/becario/${becario_id}/archivo?${params.toString()}`
+        );
+      } else {
+        respuesta = await clienteApi.delete(
+          `/evaluaciones/escuela-lideres/tarea/${tarea_numero}/becario/${becario_id}/archivos?periodo_id=${periodo_id_masivo}`
+        );
+      }
+
+      const restantes: ArchivoEvidenciaTarea[] = Array.isArray(respuesta?.archivos_restantes)
+        ? respuesta.archivos_restantes
+        : [];
+
+      if (tarea_activa && tarea_activa.numero === tarea_numero && becario_seleccionado_id === becario_id) {
+        const primero = restantes[0];
+        set_archivo_entrega_nombre(primero?.nombre || "");
+        set_archivo_entrega_url(primero?.url || "");
+        set_archivo_entrega_tamano(primero?.tamano || "");
+        set_tarea_activa((prev) =>
+          prev
+            ? {
+                ...prev,
+                estado: (respuesta?.estado || (restantes.length === 0 ? "pendiente" : prev.estado)) as TareaCetiCanonica["estado"],
+                archivo_nombre: primero?.nombre,
+                archivo_url: primero?.url,
+                archivo_tamano: primero?.tamano || undefined,
+                archivos_evidencia: restantes,
+              }
+            : prev
+        );
+      }
+
+      toast.success(
+        tipo === "uno"
+          ? `PDF eliminado de ${becario_nombre}`
+          : `Todos los PDFs eliminados de ${becario_nombre}`,
+        {
+          description:
+            respuesta?.mensaje ||
+            (tipo === "uno"
+              ? `Se borró "${archivo_nombre || "el archivo"}" del servidor y de Cloudflare R2.`
+              : `La Tarea #${tarea_numero} quedó libre para volver a subir archivos.`),
+        }
+      );
+
+      set_eliminacion_pdf_pendiente(null);
+      await Promise.all([
+        modal_masivo_abierto && tarea_masiva_activa
+          ? cargarEntregasTareaMasiva(tarea_masiva_activa.numero)
+          : Promise.resolve(),
+        cargarTareas(),
+      ]);
+    } catch (error) {
+      toast.error("No se pudo eliminar el PDF", {
+        description: extraerMensajeError(error, "Verifique sus permisos e intente nuevamente."),
+      });
+    } finally {
+      set_eliminando_pdf_classroom(false);
+    }
+  };
+
   const subirPdfPorBecarioEnModalRevision = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const archivo = e.target.files?.[0];
+    const lista_archivos = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = "";
-    if (!archivo || !tarea_activa) return;
+    if (lista_archivos.length === 0 || !tarea_activa) return;
 
-    if (archivo.size > 25 * 1024 * 1024) {
-      toast.error("El archivo no debe exceder 25 MB.");
-      return;
+    const validos = lista_archivos.filter((a) => a.size <= 25 * 1024 * 1024);
+    const omitidos = lista_archivos.length - validos.length;
+    if (omitidos > 0) {
+      toast.warning(`${omitidos} archivo(s) superan 25 MB y fueron omitidos.`);
     }
+    if (validos.length === 0) return;
 
     set_subiendo_pdf_individual_admin(true);
     try {
       const form_data = new FormData();
-      form_data.append("archivo", archivo);
+      for (const archivo of validos) {
+        form_data.append("archivos", archivo);
+      }
       form_data.append("becario_id", String(becario_seleccionado_id));
       form_data.append(
         "comentario_becario",
@@ -1572,22 +1768,31 @@ export function EscuelaLideresClassroom({
       const respuesta = await clienteApi.post<any>(
         `/evaluaciones/escuela-lideres/tarea/${tarea_activa.numero}/evidencia`,
         form_data,
-        { tiempo_espera_ms: 45000, reintentos: 0 }
+        { tiempo_espera_ms: 60000, reintentos: 0 }
       );
 
+      const archivos_actualizados = normalizarArchivosEvidenciaRespuesta({
+        ...respuesta,
+        archivos_evidencia:
+          respuesta?.archivos_evidencia || respuesta?.entrega?.archivos_evidencia,
+      });
+      const primero = archivos_actualizados[0];
       const url_nueva =
+        primero?.url ||
         respuesta?.archivo_evidencia_url ||
         respuesta?.url ||
         respuesta?.entrega?.archivo_evidencia_url ||
         "";
       const nombre_nuevo =
+        primero?.nombre ||
         respuesta?.nombre_archivo ||
         respuesta?.entrega?.nombre_archivo ||
-        archivo.name;
+        validos[0].name;
       const tamano_nuevo =
+        primero?.tamano ||
         respuesta?.tamano_archivo ||
         respuesta?.entrega?.tamano_archivo ||
-        formatearTamanoArchivoLegible(archivo.size);
+        formatearTamanoArchivoLegible(validos[0].size);
       const entrega_id_nueva = respuesta?.entrega?.id ?? tarea_activa.entrega_id;
       const estado_nuevo: TareaCetiCanonica["estado"] =
         respuesta?.entrega?.estado ||
@@ -1605,6 +1810,7 @@ export function EscuelaLideresClassroom({
               archivo_nombre: nombre_nuevo,
               archivo_url: url_nueva,
               archivo_tamano: tamano_nuevo,
+              archivos_evidencia: archivos_actualizados,
             }
           : prev
       );
@@ -1618,17 +1824,23 @@ export function EscuelaLideresClassroom({
                 archivo_nombre: nombre_nuevo,
                 archivo_url: url_nueva,
                 archivo_tamano: tamano_nuevo,
+                archivos_evidencia: archivos_actualizados,
               }
             : t
         )
       );
 
-      toast.success("PDF subido y asociado al becario correctamente", {
-        description: `"${nombre_nuevo}" listo para visualizar y calificar.`,
-      });
+      toast.success(
+        validos.length === 1
+          ? "PDF añadido y asociado al becario correctamente"
+          : `${validos.length} PDFs añadidos y asociados al becario correctamente`,
+        {
+          description: `Total de archivos en esta tarea: ${archivos_actualizados.length}.`,
+        }
+      );
       await cargarTareas();
     } catch (error) {
-      toast.error("No se pudo subir el PDF por el becario", {
+      toast.error("No se pudo subir el/los PDF(s) por el becario", {
         description: extraerMensajeError(error, "Error al guardar el archivo en el servidor."),
       });
     } finally {
@@ -1647,7 +1859,8 @@ export function EscuelaLideresClassroom({
         normalizarSinTildes(fila.nombre_completo).includes(q) ||
         normalizarSinTildes(fila.ci).includes(q) ||
         normalizarSinTildes(fila.carrera).includes(q) ||
-        normalizarSinTildes(fila.archivo_nombre || "").includes(q)
+        normalizarSinTildes(fila.archivo_nombre || "").includes(q) ||
+        fila.archivos_evidencia.some((a) => normalizarSinTildes(a.nombre).includes(q))
       );
     });
   }, [entregas_masivas, busqueda_masiva, filtro_estado_masivo]);
@@ -1659,7 +1872,9 @@ export function EscuelaLideresClassroom({
       entregadas: entregas_masivas.filter((e) => e.estado === "entregado").length,
       revisadas: entregas_masivas.filter((e) => e.estado === "revisado").length,
       observadas: entregas_masivas.filter((e) => e.estado === "observado").length,
-      con_evidencia: entregas_masivas.filter((e) => Boolean(e.archivo_url)).length,
+      con_evidencia: entregas_masivas.filter(
+        (e) => e.archivos_evidencia.length > 0 || Boolean(e.archivo_url)
+      ).length,
     };
   }, [entregas_masivas]);
 
@@ -1671,18 +1886,14 @@ export function EscuelaLideresClassroom({
     [cola_archivos_masivos]
   );
 
-  const becarios_duplicados_en_cola = useMemo(() => {
+  const conteo_becarios_en_cola = useMemo(() => {
     const conteo = new Map<number, number>();
     for (const item of cola_archivos_masivos) {
       if (item.becario_id !== null && item.estado_subida !== "completado") {
         conteo.set(item.becario_id, (conteo.get(item.becario_id) || 0) + 1);
       }
     }
-    const duplicados = new Set<number>();
-    conteo.forEach((cantidad, id) => {
-      if (cantidad > 1) duplicados.add(id);
-    });
-    return duplicados;
+    return conteo;
   }, [cola_archivos_masivos]);
 
   const tareas_filtradas = tareas.filter((t) => {
@@ -2480,130 +2691,218 @@ export function EscuelaLideresClassroom({
                 )}
               </div>
 
-              {/* Sección de Evidencia / Archivo Entregado */}
+              {/* Sección de Evidencia / Archivos Entregados (Soporte Multi-PDF + Borrado) */}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-bold text-[#035683] uppercase tracking-wider flex items-center gap-1.5">
                     <FileText className="w-4 h-4 text-[#00ABBD]" />
-                    Evidencia o Archivo de la Asignación
+                    Evidencia o Archivos de la Asignación
+                    {(tarea_activa.archivos_evidencia?.length || (archivo_entrega_nombre ? 1 : 0)) > 0 && (
+                      <Badge
+                        variant="outline"
+                        className="ml-1 text-[10px] font-mono border-[#00ABBD]/40 bg-[#00ABBD]/10 text-[#035683]"
+                      >
+                        {tarea_activa.archivos_evidencia?.length || 1} PDF(s)
+                      </Badge>
+                    )}
                   </h4>
 
                   {es_supervisor_o_admin && (
-                    <label
-                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-bold border transition-colors ${
-                        subiendo_pdf_individual_admin
-                          ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
-                          : "bg-[#007BBE]/10 text-[#035683] border-[#007BBE]/30 hover:bg-[#007BBE]/20 cursor-pointer"
-                      }`}
-                    >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label
+                        className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-bold border transition-colors ${
+                          subiendo_pdf_individual_admin
+                            ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
+                            : "bg-[#007BBE]/10 text-[#035683] border-[#007BBE]/30 hover:bg-[#007BBE]/20 cursor-pointer"
+                        }`}
+                      >
+                        <input
+                          type="file"
+                          multiple
+                          accept=".pdf,image/*"
+                          disabled={subiendo_pdf_individual_admin}
+                          onChange={subirPdfPorBecarioEnModalRevision}
+                          className="hidden"
+                        />
+                        {subiendo_pdf_individual_admin ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#007BBE]" />
+                        ) : (
+                          <FileUp className="w-3.5 h-3.5 text-[#007BBE]" />
+                        )}
+                        <span>
+                          {subiendo_pdf_individual_admin
+                            ? "Subiendo PDF(s)..."
+                            : "Añadir PDF(s) por el becario"}
+                        </span>
+                      </label>
+
+                      {(tarea_activa.archivos_evidencia?.length || (archivo_entrega_url ? 1 : 0)) > 0 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            set_eliminacion_pdf_pendiente({
+                              tipo: "todos",
+                              tarea_numero: tarea_activa.numero,
+                              becario_id: becario_seleccionado_id,
+                              becario_nombre: nombre_becario_activo || `Becario #${becario_seleccionado_id}`,
+                              cantidad_archivos: tarea_activa.archivos_evidencia?.length || 1,
+                            })
+                          }
+                          className="h-8 px-2.5 text-xs font-bold border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-100 rounded-xl gap-1 cursor-pointer"
+                          title="Borrar todos los archivos PDF subidos en esta tarea para este becario"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Borrar todos</span>
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {(() => {
+                  const lista_evidencias: ArchivoEvidenciaTarea[] =
+                    tarea_activa.archivos_evidencia && tarea_activa.archivos_evidencia.length > 0
+                      ? tarea_activa.archivos_evidencia
+                      : archivo_entrega_nombre
+                      ? [
+                          {
+                            id: `legacy-${tarea_activa.entrega_id ?? tarea_activa.numero}`,
+                            url: archivo_entrega_url,
+                            nombre: archivo_entrega_nombre,
+                            tamano: archivo_entrega_tamano || "PDF",
+                          },
+                        ]
+                      : [];
+
+                  if (lista_evidencias.length > 0) {
+                    return (
+                      <div className="space-y-2">
+                        {lista_evidencias.map((ev, idx_ev) => (
+                          <div
+                            key={ev.id || `${ev.url}-${idx_ev}`}
+                            className="p-3 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-3 shadow-2xs"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FileText className="w-5 h-5 text-rose-600 shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-800 truncate" title={ev.nombre}>
+                                  {ev.nombre}
+                                </p>
+                                <p className="text-[10px] text-muted-foreground">
+                                  {ev.tamano || "PDF"}
+                                  {ev.fecha_subida ? ` · ${ev.fecha_subida}` : ""} · Entregado por {nombre_becario_activo}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={!ev.url}
+                                onClick={() =>
+                                  visor_archivo.abrirVisor({
+                                    url: ev.url,
+                                    titulo: `Evidencia de Tarea #${tarea_activa.numero} — ${nombre_becario_activo}`,
+                                    nombre_archivo: ev.nombre,
+                                    subtitulo: tarea_activa.titulo,
+                                  })
+                                }
+                                className="inline-flex items-center justify-center h-8 px-2.5 text-xs font-bold text-[#035683] hover:bg-[#035683]/10 rounded-xl border border-[#035683]/30 gap-1 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Visualizar</span>
+                              </Button>
+
+                              {es_supervisor_o_admin && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() =>
+                                    set_eliminacion_pdf_pendiente({
+                                      tipo: "uno",
+                                      tarea_numero: tarea_activa.numero,
+                                      becario_id: becario_seleccionado_id,
+                                      becario_nombre: nombre_becario_activo || `Becario #${becario_seleccionado_id}`,
+                                      archivo_id: ev.id,
+                                      archivo_url: ev.url,
+                                      archivo_nombre: ev.nombre,
+                                    })
+                                  }
+                                  className="h-8 px-2 text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 rounded-xl cursor-pointer"
+                                  title={`Borrar "${ev.nombre}"`}
+                                  aria-label={`Borrar ${ev.nombre}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
+
+                              {!es_supervisor_o_admin && idx_ev === 0 && (
+                                <label className="cursor-pointer">
+                                  <input
+                                    type="file"
+                                    accept=".pdf,image/*"
+                                    onChange={manejarSubidaArchivo}
+                                    className="hidden"
+                                  />
+                                  <span className="inline-flex items-center justify-center h-8 px-3 text-xs text-slate-700 hover:bg-slate-100 rounded-lg border border-slate-200 font-medium">
+                                    Cambiar
+                                  </span>
+                                </label>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  }
+
+                  return es_supervisor_o_admin ? (
+                    <label className="border-2 border-dashed border-[#007BBE]/40 hover:border-[#007BBE] rounded-xl p-6 flex flex-col items-center justify-center gap-2 bg-sky-50/30 cursor-pointer transition-colors shadow-2xs">
+                      {subiendo_pdf_individual_admin ? (
+                        <Loader2 className="w-6 h-6 text-[#007BBE] animate-spin" />
+                      ) : (
+                        <UploadCloud className="w-6 h-6 text-[#007BBE]" />
+                      )}
+                      <span className="text-xs font-bold text-[#035683]">
+                        {subiendo_pdf_individual_admin
+                          ? "Guardando PDF(s) en el servidor..."
+                          : `Subir uno o varios PDFs por ${nombre_becario_activo || "el becario"}`}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        Este becario aún no tiene archivos adjuntos. Puede seleccionar uno o varios PDFs/imágenes (máx. 25 MB c/u).
+                      </span>
                       <input
                         type="file"
+                        multiple
                         accept=".pdf,image/*"
                         disabled={subiendo_pdf_individual_admin}
                         onChange={subirPdfPorBecarioEnModalRevision}
                         className="hidden"
                       />
-                      {subiendo_pdf_individual_admin ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#007BBE]" />
-                      ) : (
-                        <FileUp className="w-3.5 h-3.5 text-[#007BBE]" />
-                      )}
-                      <span>
-                        {subiendo_pdf_individual_admin
-                          ? "Subiendo PDF..."
-                          : "Subir / Reemplazar PDF por el becario"}
-                      </span>
                     </label>
-                  )}
-                </div>
-
-                {archivo_entrega_nombre ? (
-                  <div className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-3 shadow-2xs">
-                    <div className="flex items-center gap-3 truncate">
-                      <FileText className="w-6 h-6 text-rose-600 shrink-0" />
-                      <div className="truncate">
-                        <p className="text-xs font-bold text-slate-800 truncate">{archivo_entrega_nombre}</p>
-                        <p className="text-[10px] text-muted-foreground">
-                          {archivo_entrega_tamano || "1.2 MB"} · Entregado por {nombre_becario_activo}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={!archivo_entrega_url}
-                        onClick={() =>
-                          visor_archivo.abrirVisor({
-                            url: archivo_entrega_url,
-                            titulo: `Evidencia de Tarea #${tarea_activa.numero} — ${nombre_becario_activo}`,
-                            nombre_archivo: archivo_entrega_nombre,
-                            subtitulo: tarea_activa.titulo,
-                          })
-                        }
-                        className="inline-flex items-center justify-center h-8 px-3 text-xs font-bold text-[#035683] hover:bg-[#035683]/10 rounded-xl border border-[#035683]/30 gap-1.5 cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Visualizar</span>
-                      </Button>
-
-                      {!es_supervisor_o_admin && (
-                        <label className="cursor-pointer">
-                          <input
-                            type="file"
-                            accept=".pdf,image/*"
-                            onChange={manejarSubidaArchivo}
-                            className="hidden"
-                          />
-                          <span className="inline-flex items-center justify-center h-8 px-3 text-xs text-slate-700 hover:bg-slate-100 rounded-lg border border-slate-200 font-medium">
-                            Cambiar
-                          </span>
-                        </label>
-                      )}
-                    </div>
-                  </div>
-                ) : es_supervisor_o_admin ? (
-                  <label className="border-2 border-dashed border-[#007BBE]/40 hover:border-[#007BBE] rounded-xl p-6 flex flex-col items-center justify-center gap-2 bg-sky-50/30 cursor-pointer transition-colors shadow-2xs">
-                    {subiendo_pdf_individual_admin ? (
-                      <Loader2 className="w-6 h-6 text-[#007BBE] animate-spin" />
-                    ) : (
-                      <UploadCloud className="w-6 h-6 text-[#007BBE]" />
-                    )}
-                    <span className="text-xs font-bold text-[#035683]">
-                      {subiendo_pdf_individual_admin
-                        ? "Guardando PDF en el servidor..."
-                        : `Subir / Reemplazar PDF por ${nombre_becario_activo || "el becario"}`}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground">
-                      Este becario aún no tiene archivo adjunto. Seleccione un PDF o imagen (máx. 25 MB) para subirlo ahora.
-                    </span>
-                    <input
-                      type="file"
-                      accept=".pdf,image/*"
-                      disabled={subiendo_pdf_individual_admin}
-                      onChange={subirPdfPorBecarioEnModalRevision}
-                      className="hidden"
-                    />
-                  </label>
-                ) : (
-                  <label className="border-2 border-dashed border-[#00ABBD]/40 hover:border-[#00ABBD] rounded-xl p-6 flex flex-col items-center justify-center gap-2 bg-white cursor-pointer transition-colors shadow-2xs">
-                    <Upload className="w-6 h-6 text-[#00ABBD]" />
-                    <span className="text-xs font-bold text-[#035683]">
-                      Subir archivo de la tarea (PDF o Imagen)
-                    </span>
-                    <span className="text-[10px] text-muted-foreground">
-                      Documento formal con carátula y bibliografía según formato CETI
-                    </span>
-                    <input
-                      type="file"
-                      accept=".pdf,image/*"
-                      onChange={manejarSubidaArchivo}
-                      className="hidden"
-                    />
-                  </label>
-                )}
+                  ) : (
+                    <label className="border-2 border-dashed border-[#00ABBD]/40 hover:border-[#00ABBD] rounded-xl p-6 flex flex-col items-center justify-center gap-2 bg-white cursor-pointer transition-colors shadow-2xs">
+                      <Upload className="w-6 h-6 text-[#00ABBD]" />
+                      <span className="text-xs font-bold text-[#035683]">
+                        Subir archivo de la tarea (PDF o Imagen)
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        Documento formal con carátula y bibliografía según formato CETI
+                      </span>
+                      <input
+                        type="file"
+                        accept=".pdf,image/*"
+                        onChange={manejarSubidaArchivo}
+                        className="hidden"
+                      />
+                    </label>
+                  );
+                })()}
               </div>
 
               {/* Comentario del Estudiante */}
@@ -3005,10 +3304,11 @@ export function EscuelaLideresClassroom({
                   <div className="space-y-2.5">
                     <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
                       {cola_archivos_masivos.map((item) => {
-                        const es_duplicado =
-                          item.becario_id !== null &&
-                          item.estado_subida !== "completado" &&
-                          becarios_duplicados_en_cola.has(item.becario_id);
+                        const cantidad_para_becario =
+                          item.becario_id !== null && item.estado_subida !== "completado"
+                            ? conteo_becarios_en_cola.get(item.becario_id) || 0
+                            : 0;
+                        const es_multi_archivo = cantidad_para_becario > 1;
 
                         return (
                           <div
@@ -3018,8 +3318,8 @@ export function EscuelaLideresClassroom({
                                 ? "border-emerald-300 bg-emerald-50/40"
                                 : item.estado_subida === "error"
                                 ? "border-rose-300 bg-rose-50/40"
-                                : es_duplicado
-                                ? "border-amber-300 bg-amber-50/30"
+                                : es_multi_archivo
+                                ? "border-sky-300 bg-sky-50/30"
                                 : "border-slate-200"
                             }`}
                           >
@@ -3060,12 +3360,12 @@ export function EscuelaLideresClassroom({
                                       Auto-detectado
                                     </Badge>
                                   )}
-                                  {es_duplicado && (
+                                  {es_multi_archivo && (
                                     <Badge
                                       variant="outline"
-                                      className="border-amber-400 bg-amber-50 text-amber-800 text-[9px] px-1.5 py-0"
+                                      className="border-sky-400 bg-sky-50 text-[#035683] text-[9px] px-1.5 py-0"
                                     >
-                                      Duplicado
+                                      Multi-PDF ({cantidad_para_becario})
                                     </Badge>
                                   )}
                                 </div>
@@ -3303,7 +3603,8 @@ export function EscuelaLideresClassroom({
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {entregas_masivas_filtradas.map((fila) => {
-                            const tiene_pdf = Boolean(fila.archivo_url);
+                            const archivos_fila = fila.archivos_evidencia;
+                            const tiene_pdf = archivos_fila.length > 0;
                             const esta_subiendo_fila =
                               subiendo_becario_fila_id === fila.becario_id;
 
@@ -3352,27 +3653,90 @@ export function EscuelaLideresClassroom({
                                   )}
                                 </td>
 
-                                {/* Evidencia PDF */}
-                                <td className="py-2.5 px-3 max-w-[230px]">
+                                {/* Evidencias PDF (múltiples archivos con ver y borrar individual) */}
+                                <td className="py-2.5 px-3 max-w-[280px]">
                                   {tiene_pdf ? (
-                                    <div className="flex items-center gap-1.5 min-w-0">
-                                      <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                                      <div className="min-w-0">
-                                        <p
-                                          className="font-semibold text-slate-700 truncate"
-                                          title={fila.archivo_nombre || "Evidencia.pdf"}
+                                    <div className="space-y-1.5">
+                                      {archivos_fila.map((arch, idx_arch) => (
+                                        <div
+                                          key={arch.id || `${arch.url}-${idx_arch}`}
+                                          className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200/80"
                                         >
-                                          {fila.archivo_nombre || "Evidencia.pdf"}
-                                        </p>
-                                        <p className="text-[10px] text-muted-foreground font-mono">
-                                          {fila.archivo_tamano || "PDF"}
-                                          {fila.fecha_entrega ? ` · ${fila.fecha_entrega}` : ""}
-                                        </p>
-                                      </div>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              visor_archivo.abrirVisor({
+                                                url: arch.url,
+                                                titulo: `Tarea #${tarea_masiva_activa.numero} — ${fila.nombre_completo}`,
+                                                nombre_archivo:
+                                                  arch.nombre ||
+                                                  `Tarea_${tarea_masiva_activa.numero}_${fila.nombre_completo}.pdf`,
+                                                subtitulo: tarea_masiva_activa.titulo,
+                                              })
+                                            }
+                                            className="flex items-center gap-1.5 min-w-0 text-left hover:text-[#007BBE] cursor-pointer"
+                                            title={`Ver "${arch.nombre}"`}
+                                          >
+                                            <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                            <div className="min-w-0">
+                                              <p className="font-semibold text-slate-700 truncate max-w-[165px]">
+                                                {arch.nombre || "Evidencia.pdf"}
+                                              </p>
+                                              <p className="text-[10px] text-muted-foreground font-mono">
+                                                {arch.tamano || "PDF"}
+                                                {arch.fecha_subida || fila.fecha_entrega
+                                                  ? ` · ${arch.fecha_subida || fila.fecha_entrega}`
+                                                  : ""}
+                                              </p>
+                                            </div>
+                                          </button>
+
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                visor_archivo.abrirVisor({
+                                                  url: arch.url,
+                                                  titulo: `Tarea #${tarea_masiva_activa.numero} — ${fila.nombre_completo}`,
+                                                  nombre_archivo:
+                                                    arch.nombre ||
+                                                    `Tarea_${tarea_masiva_activa.numero}_${fila.nombre_completo}.pdf`,
+                                                  subtitulo: tarea_masiva_activa.titulo,
+                                                })
+                                              }
+                                              className="p-1 text-[#035683] hover:bg-[#035683]/10 rounded-md cursor-pointer"
+                                              title={`Visualizar "${arch.nombre}"`}
+                                              aria-label={`Visualizar ${arch.nombre}`}
+                                            >
+                                              <Eye className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={eliminando_pdf_classroom || subiendo_lote_masivo}
+                                              onClick={() =>
+                                                set_eliminacion_pdf_pendiente({
+                                                  tipo: "uno",
+                                                  tarea_numero: tarea_masiva_activa.numero,
+                                                  becario_id: fila.becario_id,
+                                                  becario_nombre: fila.nombre_completo,
+                                                  archivo_id: arch.id,
+                                                  archivo_url: arch.url,
+                                                  archivo_nombre: arch.nombre,
+                                                })
+                                              }
+                                              className="p-1 text-rose-600 hover:bg-rose-50 hover:text-rose-700 rounded-md disabled:opacity-40 cursor-pointer"
+                                              title={`Borrar "${arch.nombre}"`}
+                                              aria-label={`Borrar ${arch.nombre}`}
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
                                     </div>
                                   ) : (
                                     <span className="text-[11px] text-slate-400 italic">
-                                      Sin archivo
+                                      Sin archivos
                                     </span>
                                   )}
                                 </td>
@@ -3391,36 +3755,15 @@ export function EscuelaLideresClassroom({
                                 {/* Acciones */}
                                 <td className="py-2.5 px-3 whitespace-nowrap">
                                   <div className="flex items-center justify-end gap-1.5">
-                                    {tiene_pdf && (
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={() =>
-                                          visor_archivo.abrirVisor({
-                                            url: fila.archivo_url,
-                                            titulo: `Tarea #${tarea_masiva_activa.numero} — ${fila.nombre_completo}`,
-                                            nombre_archivo:
-                                              fila.archivo_nombre ||
-                                              `Tarea_${tarea_masiva_activa.numero}_${fila.nombre_completo}.pdf`,
-                                            subtitulo: tarea_masiva_activa.titulo,
-                                          })
-                                        }
-                                        className="h-7 px-2.5 text-[11px] font-bold text-[#035683] border-[#035683]/30 hover:bg-[#035683]/10 rounded-lg gap-1 cursor-pointer"
-                                      >
-                                        <Eye className="w-3 h-3" />
-                                        Ver PDF
-                                      </Button>
-                                    )}
-
                                     <label
                                       className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-bold transition-colors ${
                                         esta_subiendo_fila || subiendo_lote_masivo
                                           ? "bg-slate-100 text-slate-400 cursor-not-allowed"
                                           : tiene_pdf
-                                          ? "bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer"
+                                          ? "bg-sky-50 hover:bg-sky-100 text-[#035683] border border-[#007BBE]/30 cursor-pointer"
                                           : "bg-[#007BBE] hover:bg-[#035683] text-white cursor-pointer"
                                       }`}
+                                      title="Seleccione uno o varios archivos PDF/imagen para este becario"
                                     >
                                       {esta_subiendo_fila ? (
                                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -3431,26 +3774,53 @@ export function EscuelaLideresClassroom({
                                         {esta_subiendo_fila
                                           ? "Subiendo..."
                                           : tiene_pdf
-                                          ? "Reemplazar PDF"
-                                          : "Subir PDF"}
+                                          ? "Añadir PDF(s)"
+                                          : "Subir PDF(s)"}
                                       </span>
                                       <input
                                         type="file"
+                                        multiple
                                         accept=".pdf,image/*"
                                         disabled={esta_subiendo_fila || subiendo_lote_masivo}
                                         onChange={(e) => {
-                                          const archivo_elegido = e.target.files?.[0];
-                                          e.target.value = "";
-                                          if (archivo_elegido) {
+                                          if (e.target.files && e.target.files.length > 0) {
                                             subirPdfIndividualEnFilaMasiva(
                                               fila,
-                                              archivo_elegido
+                                              e.target.files
                                             );
                                           }
+                                          e.target.value = "";
                                         }}
                                         className="hidden"
                                       />
                                     </label>
+
+                                    {tiene_pdf && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={eliminando_pdf_classroom || subiendo_lote_masivo}
+                                        onClick={() =>
+                                          set_eliminacion_pdf_pendiente({
+                                            tipo: "todos",
+                                            tarea_numero: tarea_masiva_activa.numero,
+                                            becario_id: fila.becario_id,
+                                            becario_nombre: fila.nombre_completo,
+                                            cantidad_archivos: archivos_fila.length,
+                                          })
+                                        }
+                                        className="h-7 px-2 text-[11px] font-bold text-rose-600 border-rose-200 bg-rose-50/60 hover:bg-rose-100 hover:text-rose-700 rounded-lg gap-1 cursor-pointer"
+                                        title={
+                                          archivos_fila.length > 1
+                                            ? `Borrar los ${archivos_fila.length} PDFs subidos de ${fila.nombre_completo}`
+                                            : `Borrar el PDF subido de ${fila.nombre_completo}`
+                                        }
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>{archivos_fila.length > 1 ? "Borrar todos" : "Borrar"}</span>
+                                      </Button>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
@@ -3482,6 +3852,69 @@ export function EscuelaLideresClassroom({
           </DialogContent>
         </Dialog>
       )}
+
+      <AlertDialog
+        open={Boolean(eliminacion_pdf_pendiente)}
+        onOpenChange={(abierto) => {
+          if (!abierto && !eliminando_pdf_classroom) {
+            set_eliminacion_pdf_pendiente(null);
+          }
+        }}
+      >
+        <AlertDialogContent className="sm:max-w-[460px] p-6 bg-white rounded-2xl border-[#E5E7EB]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-rose-700 flex items-center gap-2">
+              <Trash2 className="w-5 h-5 text-rose-600 shrink-0" />
+              {eliminacion_pdf_pendiente?.tipo === "uno"
+                ? "¿Borrar este archivo PDF?"
+                : "¿Borrar todos los PDFs de esta tarea?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600">
+              {eliminacion_pdf_pendiente?.tipo === "uno" ? (
+                <>
+                  Se eliminará permanentemente{" "}
+                  <strong className="text-[#035683]">
+                    {eliminacion_pdf_pendiente.archivo_nombre || "el archivo"}
+                  </strong>{" "}
+                  de <strong>{eliminacion_pdf_pendiente.becario_nombre}</strong> (Tarea #
+                  {eliminacion_pdf_pendiente.tarea_numero}) en la base de datos y en Cloudflare R2.
+                </>
+              ) : (
+                <>
+                  Se eliminarán los{" "}
+                  <strong>{eliminacion_pdf_pendiente?.cantidad_archivos || 1} archivo(s) PDF</strong>{" "}
+                  de <strong>{eliminacion_pdf_pendiente?.becario_nombre}</strong> en la Tarea #
+                  {eliminacion_pdf_pendiente?.tarea_numero} y volverá a estado pendiente para poder subir nuevamente.
+                </>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="pt-2">
+            <AlertDialogCancel disabled={eliminando_pdf_classroom}>
+              Cancelar
+            </AlertDialogCancel>
+            <Button
+              type="button"
+              disabled={eliminando_pdf_classroom}
+              onClick={ejecutarEliminacionPdfClassroom}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl gap-1.5 cursor-pointer"
+            >
+              {eliminando_pdf_classroom ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {eliminando_pdf_classroom
+                  ? "Eliminando..."
+                  : eliminacion_pdf_pendiente?.tipo === "uno"
+                  ? "Sí, borrar PDF"
+                  : "Sí, borrar todos"}
+              </span>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <ModalVisorArchivoEstandar {...visor_archivo.modal_props} />
     </div>

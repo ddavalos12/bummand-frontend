@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   GraduationCap,
   Plus,
@@ -44,8 +44,19 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { clienteApi } from "@/lib/cliente-api";
+import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
+import { esAdministradorAutenticado } from "@/lib/filtro-mentor";
 import { BotonesAccionEvaluacion } from "./botones-accion-evaluacion";
 
 export interface MateriaInput {
@@ -86,6 +97,9 @@ export function FormularioCargaNotasEstudiante({
   alGuardarExitoso,
   alAbrirVisor,
 }: FormularioCargaNotasEstudianteProps) {
+  const { usuario } = usarAutenticacion();
+  const es_admin = esAdministradorAutenticado(usuario);
+
   // Selector de semestre dinámico
   const [semestre_seleccionado, set_semestre_seleccionado] = useState<string>("s2_2026");
   const [semestre_etiqueta, set_semestre_etiqueta] = useState<string>(
@@ -99,6 +113,7 @@ export function FormularioCargaNotasEstudiante({
   const [expediente_enviado, set_expediente_enviado] = useState<boolean>(false);
 
   // TAREA-13: Documentos Semestrales (Récord Académico e Historial Académico con revisión directa por Administración)
+  const [record_academico_id, set_record_academico_id] = useState<number | null>(null);
   const [record_academico_nombre, set_record_academico_nombre] = useState<string>("");
   const [record_academico_url, set_record_academico_url] = useState<string>("");
   const [record_academico_tamano, set_record_academico_tamano] = useState<string>("");
@@ -107,6 +122,7 @@ export function FormularioCargaNotasEstudiante({
   );
   const [subiendo_record, set_subiendo_record] = useState<boolean>(false);
 
+  const [historial_academico_id, set_historial_academico_id] = useState<number | null>(null);
   const [historial_academico_nombre, set_historial_academico_nombre] = useState<string>("");
   const [historial_academico_url, set_historial_academico_url] = useState<string>("");
   const [historial_academico_tamano, set_historial_academico_tamano] = useState<string>("");
@@ -114,6 +130,118 @@ export function FormularioCargaNotasEstudiante({
     "pendiente"
   );
   const [subiendo_historial, set_subiendo_historial] = useState<boolean>(false);
+
+  const [doc_por_eliminar, set_doc_por_eliminar] = useState<{
+    tipo: "record_academico" | "historial_academico";
+    documento_id: number | null;
+    nombre: string;
+  } | null>(null);
+  const [eliminando_doc, set_eliminando_doc] = useState<boolean>(false);
+
+  const cargarDocumentosExistentes = useCallback(async () => {
+    if (!becario_id) return;
+    try {
+      const resp = await clienteApi.get<any>(
+        `/api/evaluaciones/academica/becario/${becario_id}/periodo/${periodo_id_inicial || 2}`
+      );
+      const docs = Array.isArray(resp?.documentos) ? resp.documentos : [];
+      const doc_record = docs.find((d: any) => d?.tipo_documento === "kardex");
+      const doc_historial = docs.find((d: any) => d?.tipo_documento === "programacion_nueva");
+
+      if (doc_record) {
+        set_record_academico_id(Number(doc_record.id) || null);
+        set_record_academico_nombre(doc_record.nombre_archivo || "Récord Académico.pdf");
+        set_record_academico_url(doc_record.url_archivo || "");
+        set_record_academico_tamano(doc_record.tamano_archivo || "PDF");
+        set_record_academico_estado(
+          doc_record.estado === "verificado"
+            ? "aprobado_administracion"
+            : "enviado_administracion"
+        );
+      } else {
+        set_record_academico_id(null);
+        set_record_academico_nombre("");
+        set_record_academico_url("");
+        set_record_academico_tamano("");
+        set_record_academico_estado("pendiente");
+      }
+
+      if (doc_historial) {
+        set_historial_academico_id(Number(doc_historial.id) || null);
+        set_historial_academico_nombre(doc_historial.nombre_archivo || "Historial Académico.pdf");
+        set_historial_academico_url(doc_historial.url_archivo || "");
+        set_historial_academico_tamano(doc_historial.tamano_archivo || "PDF");
+        set_historial_academico_estado(
+          doc_historial.estado === "verificado"
+            ? "aprobado_administracion"
+            : "enviado_administracion"
+        );
+      } else {
+        set_historial_academico_id(null);
+        set_historial_academico_nombre("");
+        set_historial_academico_url("");
+        set_historial_academico_tamano("");
+        set_historial_academico_estado("pendiente");
+      }
+    } catch {
+      // Silencioso si aún no hay documentos registrados
+    }
+  }, [becario_id, periodo_id_inicial]);
+
+  useEffect(() => {
+    cargarDocumentosExistentes();
+  }, [cargarDocumentosExistentes]);
+
+  const confirmarEliminarDocumentoAcademico = async () => {
+    if (!doc_por_eliminar) return;
+    set_eliminando_doc(true);
+    try {
+      let id_para_borrar = doc_por_eliminar.documento_id;
+      if (!id_para_borrar && es_admin && becario_id) {
+        try {
+          const resp = await clienteApi.get<any>(
+            `/api/evaluaciones/academica/becario/${becario_id}/periodo/${periodo_id_inicial || 2}`
+          );
+          const docs = Array.isArray(resp?.documentos) ? resp.documentos : [];
+          const tipo_esperado =
+            doc_por_eliminar.tipo === "record_academico" ? "kardex" : "programacion_nueva";
+          const encontrado = docs.find((d: any) => d?.tipo_documento === tipo_esperado);
+          if (encontrado?.id) id_para_borrar = Number(encontrado.id);
+        } catch {
+          // continuar
+        }
+      }
+
+      if (id_para_borrar && es_admin) {
+        await clienteApi.delete(`/api/evaluaciones/academica/documento/${id_para_borrar}`);
+      }
+
+      if (doc_por_eliminar.tipo === "record_academico") {
+        set_record_academico_id(null);
+        set_record_academico_nombre("");
+        set_record_academico_url("");
+        set_record_academico_tamano("");
+        set_record_academico_estado("pendiente");
+      } else {
+        set_historial_academico_id(null);
+        set_historial_academico_nombre("");
+        set_historial_academico_url("");
+        set_historial_academico_tamano("");
+        set_historial_academico_estado("pendiente");
+      }
+
+      toast.success("Documento PDF eliminado correctamente", {
+        description: `${becario_nombre} ya puede volver a subir este archivo.`,
+      });
+      set_doc_por_eliminar(null);
+    } catch (error) {
+      toast.error("No se pudo eliminar el documento PDF", {
+        description: error instanceof Error ? error.message : "Intente nuevamente.",
+      });
+    } finally {
+      set_eliminando_doc(false);
+    }
+  };
 
   // Documentos complementarios
   const [kardex_nombre, set_kardex_nombre] = useState<string>("");
@@ -204,19 +332,26 @@ export function FormularioCargaNotasEstudiante({
       lector.onload = async () => {
         const url_base64 = lector.result as string;
 
-        await clienteApi.post("/api/evaluaciones/academica/subir-documento", form_data);
+        const resp_subida = await clienteApi.post<any>(
+          "/api/evaluaciones/academica/subir-documento",
+          form_data
+        );
+        const doc_id_nuevo = Number(resp_subida?.documento?.id || resp_subida?.id) || null;
+        const url_remota = resp_subida?.url || resp_subida?.documento?.url_archivo || url_base64;
 
         if (tipo === "record_academico") {
+          set_record_academico_id(doc_id_nuevo);
           set_record_academico_nombre(file.name);
-          set_record_academico_url(url_base64);
+          set_record_academico_url(url_remota);
           set_record_academico_tamano(tamano_str);
           set_record_academico_estado("enviado_administracion");
           toast.success("Récord Académico subido con éxito", {
             description: "Enviado directamente a Administración para convalidación oficial.",
           });
         } else {
+          set_historial_academico_id(doc_id_nuevo);
           set_historial_academico_nombre(file.name);
-          set_historial_academico_url(url_base64);
+          set_historial_academico_url(url_remota);
           set_historial_academico_tamano(tamano_str);
           set_historial_academico_estado("enviado_administracion");
           toast.success("Historial Académico subido con éxito", {
@@ -482,6 +617,23 @@ export function FormularioCargaNotasEstudiante({
                         {subiendo_record ? "Subiendo..." : "Cambiar"}
                       </span>
                     </label>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        set_doc_por_eliminar({
+                          tipo: "record_academico",
+                          documento_id: record_academico_id,
+                          nombre: record_academico_nombre,
+                        })
+                      }
+                      className="h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                      title="Borrar Récord Académico subido"
+                      aria-label="Borrar Récord Académico"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
                   </div>
                 </div>
               ) : (
@@ -561,6 +713,23 @@ export function FormularioCargaNotasEstudiante({
                         {subiendo_historial ? "Subiendo..." : "Cambiar"}
                       </span>
                     </label>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        set_doc_por_eliminar({
+                          tipo: "historial_academico",
+                          documento_id: historial_academico_id,
+                          nombre: historial_academico_nombre,
+                        })
+                      }
+                      className="h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                      title="Borrar Historial Académico subido"
+                      aria-label="Borrar Historial Académico"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
                   </div>
                 </div>
               ) : (
@@ -784,6 +953,22 @@ export function FormularioCargaNotasEstudiante({
                         Cambiar
                       </span>
                     </label>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        set_programacion_nombre("");
+                        set_programacion_url("");
+                        set_programacion_tamano("");
+                        toast.info("Archivo de Programación retirado.");
+                      }}
+                      className="h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                      title="Quitar archivo de Programación"
+                      aria-label="Quitar archivo de Programación"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
                   </div>
                 </div>
               ) : (
@@ -832,17 +1017,35 @@ export function FormularioCargaNotasEstudiante({
                           <p className="text-[10px] text-muted-foreground">Carnet renovado cargado · {carnet_tamano}</p>
                         </div>
                       </div>
-                      <label className="cursor-pointer shrink-0">
-                        <input
-                          type="file"
-                          accept=".pdf,image/*"
-                          onChange={(e) => manejarArchivo(e, "carnet")}
-                          className="hidden"
-                        />
-                        <span className="inline-flex items-center justify-center h-7 px-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 font-medium">
-                          Cambiar
-                        </span>
-                      </label>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <label className="cursor-pointer">
+                          <input
+                            type="file"
+                            accept=".pdf,image/*"
+                            onChange={(e) => manejarArchivo(e, "carnet")}
+                            className="hidden"
+                          />
+                          <span className="inline-flex items-center justify-center h-7 px-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 font-medium">
+                            Cambiar
+                          </span>
+                        </label>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            set_carnet_nombre("");
+                            set_carnet_url("");
+                            set_carnet_tamano("");
+                            toast.info("Archivo de Cédula retirado.");
+                          }}
+                          className="h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
+                          title="Quitar Cédula adjunta"
+                          aria-label="Quitar Cédula adjunta"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
                     </div>
                   ) : (
                     <label className="border-2 border-dashed border-amber-300 hover:border-[#FFB600] rounded-xl p-4 flex flex-col items-center justify-center gap-1.5 bg-amber-50/40 cursor-pointer transition-colors">
@@ -919,6 +1122,39 @@ export function FormularioCargaNotasEstudiante({
           deshabilitado={materias_validas.length === 0}
         />
       </div>
+
+      <AlertDialog
+        open={Boolean(doc_por_eliminar)}
+        onOpenChange={(abierto) => {
+          if (!abierto && !eliminando_doc) set_doc_por_eliminar(null);
+        }}
+      >
+        <AlertDialogContent className="sm:max-w-[440px] p-6 bg-white rounded-2xl border-[#E5E7EB]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-rose-700 flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
+              ¿Borrar {doc_por_eliminar?.tipo === "record_academico" ? "Récord Académico" : "Historial Académico"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600">
+              Se eliminará permanentemente{" "}
+              <strong className="text-[#035683]">{doc_por_eliminar?.nombre}</strong> de{" "}
+              <strong>{becario_nombre}</strong> en la base de datos y en Cloudflare R2 para poder volver a subirlo.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="pt-2">
+            <AlertDialogCancel disabled={eliminando_doc}>Cancelar</AlertDialogCancel>
+            <Button
+              type="button"
+              disabled={eliminando_doc}
+              onClick={confirmarEliminarDocumentoAcademico}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{eliminando_doc ? "Eliminando..." : "Sí, borrar PDF"}</span>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
