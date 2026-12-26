@@ -819,66 +819,143 @@ export function EscuelaLideresClassroom({
     };
   };
 
-  const manejarSubirLecturasPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const archivos = e.target.files;
-    if (!archivos || archivos.length === 0) return;
+  const subirListaLecturasArchivos = async (lista_archivos: File[]) => {
+    if (lista_archivos.length === 0) return;
+
+    const validos = lista_archivos.filter((a) => a.size <= 25 * 1024 * 1024);
+    const omitidos = lista_archivos.length - validos.length;
+    if (omitidos > 0) {
+      toast.warning(`${omitidos} archivo(s) exceden 25 MB y fueron omitidos.`);
+    }
+    if (validos.length === 0) return;
 
     set_subiendo_lectura_pdf(true);
     const nuevas_lecturas: LecturaPdfTarea[] = [];
 
     try {
-      for (const archivo of Array.from(archivos)) {
-        const tamano_str =
-          archivo.size > 1024 * 1024
-            ? `${(archivo.size / (1024 * 1024)).toFixed(1)} MB`
-            : `${Math.max(1, Math.round(archivo.size / 1024))} KB`;
-
+      for (const archivo of validos) {
+        const tamano_str = formatearTamanoArchivoLegible(archivo.size);
         try {
           const form_data = new FormData();
           form_data.append("archivo", archivo);
           const respuesta = await clienteApi.post<{
             url?: string;
             nombre?: string;
-          }>("/evaluaciones/escuela-lideres/catalogo-tareas/subir-lectura", form_data);
+            tamano_legible?: string;
+          }>("/evaluaciones/escuela-lideres/catalogo-tareas/subir-lectura", form_data, {
+            tiempo_espera_ms: 45000,
+            reintentos: 0,
+          });
 
           if (!respuesta?.url) {
-            throw new Error("El servidor no devolvió la URL del archivo PDF.");
+            throw new Error("El servidor no devolvió la URL del archivo.");
           }
 
           nuevas_lecturas.push({
             nombre: respuesta.nombre || archivo.name,
             url: respuesta.url,
-            tamano: tamano_str,
+            tamano: respuesta.tamano_legible || tamano_str,
           });
         } catch (error) {
           toast.error(`Error al subir "${archivo.name}"`, {
-            description: extraerMensajeError(error, "No se pudo subir la lectura PDF al servidor."),
+            description: extraerMensajeError(error, "No se pudo subir el archivo de lectura al servidor."),
           });
         }
       }
 
       if (nuevas_lecturas.length > 0) {
-        set_lecturas_pdf((prev) => [...prev, ...nuevas_lecturas]);
-        toast.success(`${nuevas_lecturas.length} lectura(s) PDF subida(s) y lista(s) para guardar`);
+        set_lecturas_pdf((prev) => {
+          const urls_existentes = new Set(prev.map((p) => p.url));
+          const sin_duplicados = nuevas_lecturas.filter((n) => !urls_existentes.has(n.url));
+          return [...prev, ...sin_duplicados];
+        });
+        toast.success(`${nuevas_lecturas.length} archivo(s) adjuntado(s) correctamente`);
       }
     } finally {
       set_subiendo_lectura_pdf(false);
-      e.target.value = "";
     }
   };
 
+  const manejarSubirLecturasPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const archivos = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    await subirListaLecturasArchivos(archivos);
+  };
+
+  const quitarArchivoLecturaModal = async (idx: number, archivo: LecturaPdfTarea) => {
+    set_lecturas_pdf((prev) => prev.filter((_, i) => i !== idx));
+    if (archivo.url && /^https?:\/\//i.test(archivo.url)) {
+      try {
+        await clienteApi.delete(
+          `/evaluaciones/escuela-lideres/catalogo-tareas/archivo?url=${encodeURIComponent(archivo.url)}`
+        );
+      } catch {
+        // Si ya no existe en R2 o es URL externa, se quita igual de la lista
+      }
+    }
+    toast.info(`Archivo "${archivo.nombre}" quitado de la tarea.`);
+  };
+
+  const parsearEnlacesDesdeEntrada = (
+    titulo_crudo: string,
+    url_cruda: string,
+    cantidad_actual: number
+  ): EnlaceLecturaTarea[] => {
+    const piezas = url_cruda
+      .split(/[\n,;]+|\s+(?=https?:\/\/|www\.)/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (piezas.length === 0) return [];
+
+    const titulo_base = titulo_crudo.trim();
+    return piezas.map((raw, idx) => {
+      const url_limpia = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+      let titulo_auto = `Enlace #${cantidad_actual + idx + 1}`;
+      try {
+        const parsed = new URL(url_limpia);
+        const host = parsed.hostname.replace(/^www\./i, "");
+        titulo_auto = host ? `Material — ${host}` : titulo_auto;
+      } catch {
+        // mantener título por defecto
+      }
+      const titulo_final =
+        titulo_base
+          ? piezas.length > 1
+            ? `${titulo_base} (${idx + 1})`
+            : titulo_base
+          : titulo_auto;
+      return { titulo: titulo_final, url: url_limpia };
+    });
+  };
+
   const agregarEnlaceLectura = () => {
-    const titulo_limpio = nuevo_enlace_titulo.trim();
     const url_raw = nuevo_enlace_url.trim();
-    if (!titulo_limpio || !url_raw) {
-      toast.error("Ingrese el título y la URL del enlace de lectura.");
+    if (!url_raw) {
+      toast.error("Ingrese al menos una URL o enlace (puede pegar varios separados por línea o coma).");
       return;
     }
-    const url_limpia = /^https?:\/\//i.test(url_raw) ? url_raw : `https://${url_raw}`;
-    set_enlaces_lectura((prev) => [...prev, { titulo: titulo_limpio, url: url_limpia }]);
+    const nuevos = parsearEnlacesDesdeEntrada(
+      nuevo_enlace_titulo,
+      url_raw,
+      enlaces_lectura.length
+    );
+    if (nuevos.length === 0) {
+      toast.error("Ingrese una URL válida.");
+      return;
+    }
+    set_enlaces_lectura((prev) => {
+      const urls_existentes = new Set(prev.map((e) => e.url.toLowerCase()));
+      const filtrados = nuevos.filter((n) => !urls_existentes.has(n.url.toLowerCase()));
+      return [...prev, ...filtrados];
+    });
     set_nuevo_enlace_titulo("");
     set_nuevo_enlace_url("");
-    toast.success("Enlace de lectura añadido");
+    toast.success(
+      nuevos.length === 1
+        ? "Enlace de lectura añadido"
+        : `${nuevos.length} enlaces de lectura añadidos`
+    );
   };
 
   const guardarYEnviarTareaAApk = async () => {
@@ -892,6 +969,26 @@ export function EscuelaLideresClassroom({
       return;
     }
 
+    // Si quedó algún enlace escrito sin pulsar "+ Añadir", incorporarlo automáticamente
+    let enlaces_finales = [...enlaces_lectura];
+    if (nuevo_enlace_url.trim()) {
+      const pendientes = parsearEnlacesDesdeEntrada(
+        nuevo_enlace_titulo,
+        nuevo_enlace_url.trim(),
+        enlaces_finales.length
+      );
+      const urls_existentes = new Set(enlaces_finales.map((e) => e.url.toLowerCase()));
+      for (const p of pendientes) {
+        if (!urls_existentes.has(p.url.toLowerCase())) {
+          urls_existentes.add(p.url.toLowerCase());
+          enlaces_finales.push(p);
+        }
+      }
+      set_enlaces_lectura(enlaces_finales);
+      set_nuevo_enlace_titulo("");
+      set_nuevo_enlace_url("");
+    }
+
     const ponderacion_num = parseFloat(tarea_form_ponderacion) || 8.33;
     set_enviando_tarea_apk(true);
 
@@ -903,7 +1000,7 @@ export function EscuelaLideresClassroom({
       fecha_limite: tarea_form_fecha_limite,
       ponderacion: ponderacion_num,
       lecturas_pdf,
-      enlaces_lectura,
+      enlaces_lectura: enlaces_finales,
     });
 
     try {
@@ -2433,25 +2530,46 @@ export function EscuelaLideresClassroom({
 
             {/* Material de Lectura y Enlaces para la APK */}
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <Label className="text-xs font-bold text-[#035683] uppercase tracking-wider flex items-center gap-1.5">
                   <BookOpen className="w-4 h-4 text-[#00ABBD]" />
                   Material de Lectura y Enlaces para la APK
                 </Label>
                 <Badge variant="outline" className="text-[10px] font-mono border-[#00ABBD] text-[#035683]">
-                  {lecturas_pdf.length} PDF · {enlaces_lectura.length} Links
+                  {lecturas_pdf.length} Archivo(s) · {enlaces_lectura.length} Enlace(s)
                 </Badge>
               </div>
 
-              {/* Subida de PDFs de lectura */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-slate-700">Archivos PDF de Lectura:</span>
-                  <label className="cursor-pointer">
+              {/* Subida de múltiples archivos de lectura (PDF, imágenes, Word, PPT, Excel, etc.) */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!subiendo_lectura_pdf && e.dataTransfer?.files?.length) {
+                    subirListaLecturasArchivos(Array.from(e.dataTransfer.files));
+                  }
+                }}
+                className="space-y-2 rounded-xl border border-dashed border-[#007BBE]/35 bg-white/70 p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-700 block">
+                      Archivos Adjuntos (PDF, imágenes, Word, PPT, Excel):
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      Puede seleccionar o arrastrar varios archivos a la vez (máx. 25 MB c/u).
+                    </span>
+                  </div>
+                  <label className={subiendo_lectura_pdf ? "cursor-not-allowed" : "cursor-pointer"}>
                     <input
                       type="file"
-                      accept=".pdf"
+                      accept=".pdf,image/*,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt"
                       multiple
+                      disabled={subiendo_lectura_pdf}
                       onChange={manejarSubirLecturasPdf}
                       className="hidden"
                     />
@@ -2461,16 +2579,16 @@ export function EscuelaLideresClassroom({
                       ) : (
                         <Upload className="w-3.5 h-3.5" />
                       )}
-                      {subiendo_lectura_pdf ? "Subiendo PDF..." : "Adjuntar PDF(s)"}
+                      {subiendo_lectura_pdf ? "Subiendo archivo(s)..." : "Adjuntar archivo(s)"}
                     </span>
                   </label>
                 </div>
 
                 {lecturas_pdf.length > 0 && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 pt-1">
                     {lecturas_pdf.map((pdf, idx) => (
                       <div
-                        key={`form-pdf-${idx}`}
+                        key={`form-pdf-${idx}-${pdf.url}`}
                         className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-slate-200 text-xs"
                       >
                         <div className="flex items-center gap-2 min-w-0">
@@ -2493,17 +2611,15 @@ export function EscuelaLideresClassroom({
                               })
                             }
                             className="p-1 text-[#007BBE] hover:bg-sky-50 rounded-md cursor-pointer"
-                            title="Visualizar documento"
+                            title="Visualizar archivo"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              set_lecturas_pdf((prev) => prev.filter((_, i) => i !== idx))
-                            }
+                            onClick={() => quitarArchivoLecturaModal(idx, pdf)}
                             className="p-1 text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer"
-                            title="Quitar PDF"
+                            title="Borrar archivo"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -2514,24 +2630,41 @@ export function EscuelaLideresClassroom({
                 )}
               </div>
 
-              {/* Enlaces externos */}
+              {/* Enlaces externos (soporta añadir varios enlaces, título opcional y pegado múltiple) */}
               <div className="space-y-2 pt-2 border-t border-slate-200">
-                <span className="text-[11px] font-semibold text-slate-700 block">
-                  Enlaces / Links Externos de Referencia:
-                </span>
+                <div>
+                  <span className="text-[11px] font-semibold text-slate-700 block">
+                    Enlaces / Links Externos de Referencia (múltiples):
+                  </span>
+                  <span className="text-[10px] text-muted-foreground">
+                    El título es opcional. Puede añadir varios enlaces uno por uno o pegar varias URLs separadas por coma o espacio.
+                  </span>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                   <Input
                     type="text"
                     value={nuevo_enlace_titulo}
                     onChange={(e) => set_nuevo_enlace_titulo(e.target.value)}
-                    placeholder="Título del enlace (ej. Lectura Complementaria Cap. 1)"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        agregarEnlaceLectura();
+                      }
+                    }}
+                    placeholder="Título (opcional, ej. Video / Lectura Cap. 1)"
                     className="sm:col-span-5 h-8 text-xs bg-white rounded-xl border-slate-200"
                   />
                   <Input
-                    type="url"
+                    type="text"
                     value={nuevo_enlace_url}
                     onChange={(e) => set_nuevo_enlace_url(e.target.value)}
-                    placeholder="https://..."
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        agregarEnlaceLectura();
+                      }
+                    }}
+                    placeholder="https://... (uno o varios enlaces)"
                     className="sm:col-span-5 h-8 text-xs bg-white rounded-xl border-slate-200 font-mono"
                   />
                   <Button
@@ -2539,7 +2672,7 @@ export function EscuelaLideresClassroom({
                     size="sm"
                     variant="outline"
                     onClick={agregarEnlaceLectura}
-                    className="sm:col-span-2 h-8 text-xs font-bold border-[#00ABBD] text-[#035683] hover:bg-[#00ABBD]/10 rounded-xl gap-1"
+                    className="sm:col-span-2 h-8 text-xs font-bold border-[#00ABBD] text-[#035683] hover:bg-[#00ABBD]/10 rounded-xl gap-1 cursor-pointer"
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     <span>+ Añadir</span>
