@@ -365,6 +365,29 @@ export function calcularMultaEscuelaLideres(minutos: number): number {
   return 50;
 }
 
+export interface JornadaMensualDetalle {
+  id: number | string;
+  fecha: string;
+  hora_ingreso: string | null;
+  hora_salida: string | null;
+  horas: number;
+  segundos: number;
+  horas_hms: string;
+  tipo: string;
+  sede: string | null;
+  minutos_retraso: number;
+  estado: string;
+  es_permiso: boolean;
+}
+
+export interface DetalleMultaMensual {
+  id: number;
+  fecha: string;
+  minutos_retraso: number;
+  monto_bs: number;
+  motivo: string;
+}
+
 export interface HorasMensualesBecario {
   id: number;
   becario_id: number;
@@ -374,11 +397,14 @@ export interface HorasMensualesBecario {
   sede: string;
   mes: string;
   horas_realizadas: number;
+  horas_mes_actual_hms?: string;
   meta_horas: number;
   dias_asistidos: number;
   tardanzas_viernes: number;
   multas_acumuladas_bs: number;
-  estado_meta: "cumplido" | "en_progreso" | "en_riesgo";
+  estado_meta: "meta_superada" | "cumplido" | "en_progreso" | "en_riesgo";
+  jornadas: JornadaMensualDetalle[];
+  detalle_multas?: DetalleMultaMensual[];
 }
 
 export const REGISTROS_HORAS_MENSUALES_INICIALES: HorasMensualesBecario[] = [];
@@ -475,26 +501,44 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
           `/asistencia/horas-mensuales?mes=${mes_seleccionado}`
         );
         if (Array.isArray(respuesta) && respuesta.length > 0) {
-          return respuesta.map((item, idx) => ({
-            id: item.id || idx + 1,
-            becario_id: item.becario_id || idx + 1,
-            nombre: item.becario?.nombre || item.becario?.usuario?.nombre || item.nombre || `Becario ${idx + 1}`,
-            ci: item.becario?.ci || item.ci || "—",
-            carrera: item.becario?.carrera || item.carrera || "Carrera BUMAND",
-            sede: item.becario?.lugar_practica?.nombre || item.sede || "Sede Diaconía",
-            mes: mes_seleccionado,
-            horas_realizadas: Number(item.horas_realizadas || item.total_horas || 0),
-            meta_horas: Number(item.meta_horas || 36.0),
-            dias_asistidos: Number(item.dias_asistidos || 10),
-            tardanzas_viernes: Number(item.tardanzas_viernes || 0),
-            multas_acumuladas_bs: Number(item.multas_acumuladas_bs || 0),
-            estado_meta: (item.estado_meta ||
-              (Number(item.horas_realizadas || 0) >= Number(item.meta_horas || 36)
-                ? "cumplido"
-                : Number(item.horas_realizadas || 0) >= 27
-                ? "en_progreso"
-                : "en_riesgo")) as any,
-          }));
+          return respuesta.map((item, idx) => {
+            const horas_mes = Number(
+              item.horas_mes_actual ?? item.horas_realizadas ?? 0
+            );
+            const meta_h = Number(item.meta_horas || 36.0);
+            const jornadas_reales: JornadaMensualDetalle[] = Array.isArray(item.jornadas)
+              ? item.jornadas
+              : [];
+            const detalle_multas: DetalleMultaMensual[] = Array.isArray(item.detalle_multas)
+              ? item.detalle_multas
+              : [];
+
+            return {
+              id: item.id || item.becario_id || idx + 1,
+              becario_id: item.becario_id || idx + 1,
+              nombre: item.becario?.nombre || item.becario?.usuario?.nombre || item.nombre || `Becario ${idx + 1}`,
+              ci: item.ci || item.becario?.ci || "—",
+              carrera: item.becario?.carrera || item.carrera || "Carrera BUMAND",
+              sede: item.sede || item.becario?.lugar_practica?.nombre || "Sede Diaconía",
+              mes: item.mes_actual || mes_seleccionado,
+              horas_realizadas: horas_mes,
+              horas_mes_actual_hms: item.horas_mes_actual_hms,
+              meta_horas: meta_h,
+              dias_asistidos: Number(item.dias_asistidos ?? jornadas_reales.length),
+              tardanzas_viernes: Number(item.tardanzas_viernes ?? detalle_multas.length),
+              multas_acumuladas_bs: Number(item.multas_acumuladas_bs ?? 0),
+              estado_meta: (item.estado_meta ||
+                (horas_mes > meta_h
+                  ? "meta_superada"
+                  : horas_mes >= meta_h
+                  ? "cumplido"
+                  : horas_mes >= 27
+                  ? "en_progreso"
+                  : "en_riesgo")) as HorasMensualesBecario["estado_meta"],
+              jornadas: jornadas_reales,
+              detalle_multas,
+            };
+          });
         }
       } catch {
         // Sin registros simulados ante error o vacío
@@ -2277,7 +2321,12 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                   {lista_horas_mensuales.filter((b) => {
                     const texto = termino_busqueda.toLowerCase().trim();
                     const coincide = !texto || (b.nombre || "").toLowerCase().includes(texto) || (b.carrera || "").toLowerCase().includes(texto) || String(b.ci || "").includes(texto);
-                    const estado = filtro_estado_mensual === "todos" ? true : b.estado_meta === filtro_estado_mensual;
+                    const estado =
+                      filtro_estado_mensual === "todos"
+                        ? true
+                        : filtro_estado_mensual === "cumplido"
+                        ? b.estado_meta === "cumplido" || b.estado_meta === "meta_superada"
+                        : b.estado_meta === filtro_estado_mensual;
                     return coincide && estado;
                   }).length} Becarios
                 </Badge>
@@ -2308,7 +2357,11 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                           (b.carrera || "").toLowerCase().includes(texto) ||
                           String(b.ci || "").includes(texto);
                         const estado =
-                          filtro_estado_mensual === "todos" ? true : b.estado_meta === filtro_estado_mensual;
+                          filtro_estado_mensual === "todos"
+                            ? true
+                            : filtro_estado_mensual === "cumplido"
+                            ? b.estado_meta === "cumplido" || b.estado_meta === "meta_superada"
+                            : b.estado_meta === filtro_estado_mensual;
                         return coincide && estado;
                       })
                       .map((item) => {
@@ -2509,38 +2562,128 @@ export function AuditoriaAsistencia({ rol }: AuditoriaAsistenciaProps) {
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="text-xs font-bold text-[#035683]">
-                    Jornadas Acreditadas en {becario_detalle_mensual.mes}:
-                  </Label>
-                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                    {[
-                      { dia: "Viernes 09/10", horas: "4.0 hrs", tipo: "Escuela de Líderes", estado: "Acreditado" },
-                      { dia: "Miércoles 07/10", horas: "4.5 hrs", tipo: "Prácticas Sede", estado: "Acreditado" },
-                      { dia: "Lunes 05/10", horas: "4.0 hrs", tipo: "Prácticas Sede", estado: "Acreditado" },
-                      { dia: "Viernes 02/10", horas: "3.5 hrs", tipo: "Escuela de Líderes", estado: "Acreditado" },
-                      { dia: "Miércoles 30/09", horas: "4.0 hrs", tipo: "Prácticas Sede", estado: "Acreditado" },
-                      { dia: "Lunes 28/09", horas: "4.5 hrs", tipo: "Prácticas Sede", estado: "Acreditado" },
-                    ].map((j, i) => (
-                      <div
-                        key={i}
-                        className="p-2.5 rounded-lg border border-[#E5E7EB] bg-white flex items-center justify-between text-xs"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Clock className="w-3.5 h-3.5 text-[#00ABBD]" />
-                          <span className="font-semibold text-slate-800">{j.dia}</span>
-                          <span className="text-muted-foreground font-mono text-[11px]">
-                            ({j.tipo})
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 font-mono font-bold">
-                          <span className="text-[#035683]">{j.horas}</span>
-                          <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-300 text-[10px]">
-                            {j.estado}
-                          </Badge>
-                        </div>
-                      </div>
-                    ))}
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-bold text-[#035683]">
+                      Jornadas Reales en {becario_detalle_mensual.mes} ({becario_detalle_mensual.jornadas.length}):
+                    </Label>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      {becario_detalle_mensual.dias_asistidos} día(s) registrado(s)
+                    </span>
                   </div>
+
+                  {becario_detalle_mensual.jornadas.length === 0 ? (
+                    <div className="p-5 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 text-center space-y-1">
+                      <p className="text-xs font-semibold text-slate-600">
+                        Sin jornadas registradas en el periodo {becario_detalle_mensual.mes}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Seleccione otro mes (por ejemplo 2026-12) en el filtro superior para revisar el historial de periodos anteriores.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                      {becario_detalle_mensual.jornadas.map((j) => {
+                        const nombres_dias = [
+                          "Domingo",
+                          "Lunes",
+                          "Martes",
+                          "Miércoles",
+                          "Jueves",
+                          "Viernes",
+                          "Sábado",
+                        ];
+                        const [anio_f, mes_f, dia_f] = j.fecha.split("-").map(Number);
+                        const fecha_utc =
+                          anio_f && mes_f && dia_f
+                            ? new Date(Date.UTC(anio_f, mes_f - 1, dia_f, 12, 0, 0))
+                            : null;
+                        const dia_etiqueta = fecha_utc
+                          ? `${nombres_dias[fecha_utc.getUTCDay()]} ${String(dia_f).padStart(2, "0")}/${String(mes_f).padStart(2, "0")}`
+                          : j.fecha;
+
+                        const tipo_etiqueta =
+                          j.tipo === "escuela_lideres"
+                            ? "Escuela de Líderes"
+                            : j.tipo === "acciones_servicio"
+                            ? "Acciones de Servicio"
+                            : j.tipo === "permiso"
+                            ? "Permiso Aprobado"
+                            : "Prácticas Sede";
+
+                        const horario_texto = j.es_permiso && !j.hora_ingreso
+                          ? "Compensación aprobada"
+                          : `${j.hora_ingreso ? j.hora_ingreso.substring(0, 5) : "--:--"} – ${
+                              j.hora_salida ? j.hora_salida.substring(0, 5) : "Sin salida"
+                            }`;
+
+                        return (
+                          <div
+                            key={j.id}
+                            className="p-2.5 rounded-lg border border-[#E5E7EB] bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <Clock className="w-3.5 h-3.5 text-[#00ABBD] shrink-0" />
+                                <span className="font-semibold text-slate-800">{dia_etiqueta}</span>
+                                <span className="text-muted-foreground font-mono text-[11px]">
+                                  ({tipo_etiqueta})
+                                </span>
+                              </div>
+                              <div className="text-[10.5px] font-mono text-slate-500 pl-5 flex items-center gap-2 flex-wrap">
+                                <span>{horario_texto}</span>
+                                {j.sede && <span className="text-slate-400">· {j.sede}</span>}
+                                {j.minutos_retraso > 0 && j.tipo === "escuela_lideres" && (
+                                  <span className="text-amber-700 font-semibold">
+                                    · +{j.minutos_retraso} min retraso
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 font-mono font-bold shrink-0 self-end sm:self-center">
+                              <span className="text-[#035683]">
+                                {j.horas_hms || `${j.horas.toFixed(1)} hrs`}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className={
+                                  j.estado === "En curso"
+                                    ? "bg-amber-50 text-amber-700 border-amber-300 text-[10px]"
+                                    : j.es_permiso
+                                    ? "bg-sky-50 text-sky-700 border-sky-300 text-[10px]"
+                                    : "bg-emerald-50 text-emerald-700 border-emerald-300 text-[10px]"
+                                }
+                              >
+                                {j.estado}
+                              </Badge>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {becario_detalle_mensual.detalle_multas &&
+                    becario_detalle_mensual.detalle_multas.length > 0 && (
+                      <div className="pt-2 space-y-1.5 border-t border-slate-200">
+                        <Label className="text-xs font-bold text-rose-700">
+                          Multas de Escuela de Líderes ({becario_detalle_mensual.detalle_multas.length}):
+                        </Label>
+                        {becario_detalle_mensual.detalle_multas.map((m) => (
+                          <div
+                            key={m.id}
+                            className="p-2 rounded-lg border border-rose-200 bg-rose-50/60 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono font-semibold text-rose-800">{m.fecha}</span>
+                              <p className="text-[11px] text-rose-700 truncate">{m.motivo}</p>
+                            </div>
+                            <Badge className="bg-rose-600 text-white font-mono text-[10px] shrink-0">
+                              Bs {m.monto_bs.toFixed(2)}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                 </div>
               </>
             )}
