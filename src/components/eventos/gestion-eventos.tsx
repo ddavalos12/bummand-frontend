@@ -72,7 +72,8 @@ export interface AsistenciaBecarioEvento {
   hora_marcacion: string;
   distancia_m: number;
   dentro_de_radio: boolean;
-  estado: "presente" | "retraso" | "ausente" | "justificado";
+  estado: "presente" | "retraso" | "ausente" | "justificado" | "fuera_de_radio";
+  minutos_retraso?: number;
   observaciones?: string;
   monto_multa_bs?: number;
   confirmado_presencial?: boolean;
@@ -153,43 +154,90 @@ export function GestionEventos() {
   const [edit_radio, set_edit_radio] = useState("100");
   const [edit_referencia, set_edit_referencia] = useState("");
 
+  const mapearEventoDesdeApi = (ev: any): EventoGeolocalizado => {
+    const calcularMinutosRetraso = (hora_inicio?: string, hora_marcacion?: string): number => {
+      const mIni = String(hora_inicio || "").trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+      const mMar = String(hora_marcacion || "").trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+      if (!mIni || !mMar) return 0;
+      const segIni = Number(mIni[1]) * 3600 + Number(mIni[2]) * 60 + Number(mIni[3] || 0);
+      const segMar = Number(mMar[1]) * 3600 + Number(mMar[2]) * 60 + Number(mMar[3] || 0);
+      return segMar > segIni ? Math.floor((segMar - segIni) / 60) : 0;
+    };
+
+    const hora_inicio_ev = ev.hora_inicio || "08:30";
+    const asistencias_mapeadas: AsistenciaBecarioEvento[] = Array.isArray(ev.asistencias)
+      ? ev.asistencias.map((a: any) => {
+          const hora_m = a.hora_marcacion || "--:--:--";
+          const min_ret =
+            typeof a.minutos_retraso === "number"
+              ? a.minutos_retraso
+              : calcularMinutosRetraso(hora_inicio_ev, hora_m);
+          const estado_crudo = String(a.estado || "presente").toLowerCase();
+          const estado_final = (
+            estado_crudo === "presente" && min_ret > 0
+              ? "retraso"
+              : estado_crudo
+          ) as AsistenciaBecarioEvento["estado"];
+
+          return {
+            id: a.id,
+            becario_id: a.becario_id || (a.becario ? a.becario.id : 0),
+            nombre: a.becario?.usuario?.nombre || a.becario?.nombre || a.nombre || "Becario",
+            carrera: a.becario?.carrera || a.carrera || "Carrera Institucional",
+            hora_marcacion: hora_m,
+            distancia_m: typeof a.distancia_m === "string" ? parseFloat(a.distancia_m) : a.distancia_m || 0,
+            dentro_de_radio: Boolean(a.dentro_de_radio),
+            estado: estado_final,
+            minutos_retraso: min_ret,
+            observaciones: a.observaciones,
+            monto_multa_bs: typeof a.monto_multa_bs === "string" ? parseFloat(a.monto_multa_bs) : a.monto_multa_bs || 0,
+            confirmado_presencial: Boolean(a.confirmado_presencial),
+          };
+        })
+      : [];
+
+    return {
+      id: ev.id,
+      titulo: ev.titulo,
+      descripcion: ev.descripcion || "",
+      tipo_evento: ev.tipo_evento || "servicio_diaconal",
+      fecha: typeof ev.fecha === "string" ? ev.fecha.split("T")[0] : format(new Date(ev.fecha), "yyyy-MM-dd"),
+      hora_inicio: hora_inicio_ev,
+      hora_fin: ev.hora_fin || "13:00",
+      latitud: typeof ev.latitud === "string" ? parseFloat(ev.latitud) : ev.latitud,
+      longitud: typeof ev.longitud === "string" ? parseFloat(ev.longitud) : ev.longitud,
+      radio_tolerancia_m: ev.radio_tolerancia_m || 100,
+      direccion_referencia: ev.direccion_referencia || "Recinto Institucional Diaconía",
+      estado: ev.estado || "programado",
+      total_convocados:
+        typeof ev.total_convocados === "number" && ev.total_convocados > 0
+          ? ev.total_convocados
+          : asistencias_mapeadas.length,
+      asistencias: asistencias_mapeadas,
+    };
+  };
+
+  const abrirActaEvento = async (ev: EventoGeolocalizado) => {
+    set_evento_seleccionado_acta(ev);
+    try {
+      const detalle = await clienteApi.get<any>(`/api/eventos/${ev.id}`);
+      if (detalle && detalle.id) {
+        const mapeado = mapearEventoDesdeApi(detalle);
+        set_evento_seleccionado_acta(mapeado);
+        set_eventos((prev) => prev.map((item) => (item.id === mapeado.id ? mapeado : item)));
+      }
+    } catch {
+      // Mantiene los datos locales ya cargados
+    }
+  };
+
   // Cargar Acciones de Servicio desde el backend real con respaldo
   useEffect(() => {
     async function cargarEventosServidor() {
       try {
         const respuesta = await clienteApi.get<any[]>("/api/eventos");
         if (Array.isArray(respuesta)) {
-          const eventos_mapeados: EventoGeolocalizado[] = respuesta.map((ev) => ({
-            id: ev.id,
-            titulo: ev.titulo,
-            descripcion: ev.descripcion || "",
-            tipo_evento: ev.tipo_evento || "servicio_diaconal",
-            fecha: typeof ev.fecha === "string" ? ev.fecha.split("T")[0] : format(new Date(ev.fecha), "yyyy-MM-dd"),
-            hora_inicio: ev.hora_inicio || "08:30",
-            hora_fin: ev.hora_fin || "13:00",
-            latitud: typeof ev.latitud === "string" ? parseFloat(ev.latitud) : ev.latitud,
-            longitud: typeof ev.longitud === "string" ? parseFloat(ev.longitud) : ev.longitud,
-            radio_tolerancia_m: ev.radio_tolerancia_m || 100,
-            direccion_referencia: ev.direccion_referencia || "Recinto Institucional Diaconía",
-            estado: ev.estado || "programado",
-            total_convocados: ev.total_convocados ?? (Array.isArray(ev.asistencias) ? ev.asistencias.length : 0),
-            asistencias: Array.isArray(ev.asistencias)
-              ? ev.asistencias.map((a: any) => ({
-                  id: a.id,
-                  becario_id: a.becario_id || (a.becario ? a.becario.id : 0),
-                  nombre: a.becario?.usuario?.nombre || a.nombre || "Becario",
-                  carrera: a.becario?.carrera || a.carrera || "Carrera Institucional",
-                  hora_marcacion: a.hora_marcacion || "--:--:--",
-                  distancia_m: typeof a.distancia_m === "string" ? parseFloat(a.distancia_m) : a.distancia_m || 0,
-                  dentro_de_radio: Boolean(a.dentro_de_radio),
-                  estado: a.estado || "presente",
-                  observaciones: a.observaciones,
-                  monto_multa_bs: typeof a.monto_multa_bs === "string" ? parseFloat(a.monto_multa_bs) : a.monto_multa_bs || 0,
-                  confirmado_presencial: Boolean(a.confirmado_presencial),
-                }))
-              : [],
-          }));
-          set_eventos(eventos_mapeados);
+          set_eventos(respuesta.map(mapearEventoDesdeApi));
         }
       } catch {
         set_eventos([]);
@@ -1059,7 +1107,12 @@ export function GestionEventos() {
           const es_evento_activo_dia = ev.estado === "en_curso";
           const total_asistencias = ev.asistencias.length;
           const presentes = ev.asistencias.filter((a) => a.estado === "presente").length;
-          const retrasos = ev.asistencias.filter((a) => a.estado === "retraso").length;
+          const retrasos = ev.asistencias.filter(
+            (a) => a.estado === "retraso" || (a.estado === "fuera_de_radio" && (a.minutos_retraso || 0) > 0)
+          ).length;
+          const asistentes_efectivos = ev.asistencias.filter(
+            (a) => a.estado === "presente" || a.estado === "retraso" || a.estado === "fuera_de_radio"
+          ).length;
           const pct_puntualidad =
             total_asistencias > 0
               ? Math.round((presentes / total_asistencias) * 100)
@@ -1135,7 +1188,7 @@ export function GestionEventos() {
                   <div className="p-2 rounded-lg bg-white border border-[#E5E7EB]">
                     <span className="text-[10px] uppercase text-muted-foreground font-medium block">Marcaciones</span>
                     <span className="font-bold text-xs text-emerald-600">
-                      <ContadorRodilloAnimado valor={presentes + retrasos} />
+                      <ContadorRodilloAnimado valor={asistentes_efectivos} />
                     </span>
                   </div>
                   <div className="p-2 rounded-lg bg-white border border-[#E5E7EB]">
@@ -1150,7 +1203,7 @@ export function GestionEventos() {
               {/* Botón para Abrir Acta de Asistencia y Acciones */}
               <div className="pt-4 mt-2 border-t border-[#E5E7EB]/60 flex flex-wrap items-center gap-2">
                 <Button
-                  onClick={() => set_evento_seleccionado_acta(ev)}
+                  onClick={() => abrirActaEvento(ev)}
                   variant="outline"
                   className="flex-1 min-w-[90px] h-9 rounded-xl border-[#035683] text-[#035683] hover:bg-[#035683]/5 text-xs font-semibold gap-1.5 transition-colors"
                 >
@@ -1632,7 +1685,10 @@ export function GestionEventos() {
                     <ContadorRodilloAnimado
                       valor={
                         evento_seleccionado_acta.asistencias.filter(
-                          (a) => a.estado === "presente" || a.estado === "retraso"
+                          (a) =>
+                            a.estado === "presente" ||
+                            a.estado === "retraso" ||
+                            a.estado === "fuera_de_radio"
                         ).length
                       }
                     />
@@ -1661,7 +1717,10 @@ export function GestionEventos() {
                     <ContadorRodilloAnimado
                       valor={
                         evento_seleccionado_acta.asistencias.filter(
-                          (a) => a.estado === "retraso" || a.estado === "justificado"
+                          (a) =>
+                            a.estado === "retraso" ||
+                            a.estado === "justificado" ||
+                            (a.minutos_retraso || 0) > 0
                         ).length
                       }
                     />
@@ -1725,6 +1784,7 @@ export function GestionEventos() {
                 ) : (
                   <div className="divide-y divide-[#E5E7EB]/60">
                     {evento_seleccionado_acta.asistencias.map((asist) => {
+                      const min_ret = asist.minutos_retraso || 0;
                       const badge_estado =
                         asist.estado === "presente" ? (
                           <Badge className="bg-emerald-50 text-emerald-700 border-emerald-300 text-[10px]">
@@ -1732,7 +1792,11 @@ export function GestionEventos() {
                           </Badge>
                         ) : asist.estado === "retraso" ? (
                           <Badge className="bg-amber-50 text-amber-700 border-amber-300 text-[10px]">
-                            <Clock className="w-3 h-3 mr-1" /> Retraso
+                            <Clock className="w-3 h-3 mr-1" /> Retraso{min_ret > 0 ? ` (+${min_ret}m)` : ""}
+                          </Badge>
+                        ) : asist.estado === "fuera_de_radio" ? (
+                          <Badge className="bg-orange-50 text-orange-700 border-orange-300 text-[10px]">
+                            <AlertCircle className="w-3 h-3 mr-1" /> Fuera de radio{min_ret > 0 ? ` · +${min_ret}m` : ""}
                           </Badge>
                         ) : asist.estado === "justificado" ? (
                           <Badge className="bg-blue-50 text-blue-700 border-blue-300 text-[10px]">
@@ -1750,7 +1814,7 @@ export function GestionEventos() {
                           className="p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-slate-50/80 transition-colors"
                         >
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-bold text-xs text-[#035683]">{asist.nombre}</span>
                               <span className="text-[11px] text-muted-foreground font-mono">({asist.carrera})</span>
                             </div>
@@ -1774,7 +1838,7 @@ export function GestionEventos() {
                               </div>
                             </div>
 
-                            <div className="w-24 text-right">{badge_estado}</div>
+                            <div className="min-w-28 text-right">{badge_estado}</div>
 
                             {/* Switch de Confirmación Presencial en Vivo */}
                             <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
@@ -1784,7 +1848,18 @@ export function GestionEventos() {
                               <Switch
                                 checked={asist.confirmado_presencial ?? false}
                                 onCheckedChange={(val) => {
-                                  asist.confirmado_presencial = val;
+                                  set_evento_seleccionado_acta((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          asistencias: prev.asistencias.map((item) =>
+                                            item.id === asist.id
+                                              ? { ...item, confirmado_presencial: val }
+                                              : item
+                                          ),
+                                        }
+                                      : prev
+                                  );
                                   toast.success(`Asistencia presencial de ${asist.nombre} actualizada.`);
                                 }}
                               />
