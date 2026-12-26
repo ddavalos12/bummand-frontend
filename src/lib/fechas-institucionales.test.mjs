@@ -63,19 +63,21 @@ describe("Utilidades de fechas institucionales y corte bancario día 25 (25..24)
     });
   });
 
-  it("conserva histórico 2026 (desde 2026-03) e incluye Enero 2027 en generarMesesGestion", () => {
+  it("inicia en Noviembre 2026 (sin meses vacíos de octubre para atrás) e incluye Diciembre 2026 y Enero 2027", () => {
     const meses = generarMesesGestion();
     const claves = meses.map((m) => m.clave);
-    assert.ok(claves.includes("2026-03"), "Debe incluir Marzo 2026");
+    assert.ok(!claves.includes("2026-10"), "No debe incluir Octubre 2026");
+    assert.ok(!claves.includes("2026-03"), "No debe incluir Marzo 2026");
+    assert.ok(claves.includes("2026-11"), "Debe incluir Noviembre 2026");
     assert.ok(claves.includes("2026-12"), "Debe incluir Diciembre 2026");
     assert.ok(claves.includes("2027-01"), "Debe incluir Enero 2027");
-    assert.equal(claves[claves.length - 1], "2026-03");
+    assert.equal(claves[claves.length - 1], "2026-11");
 
     const actual = meses.find((m) => m.es_actual);
     assert.equal(actual?.clave, obtenerMesActualLaPaz());
 
     const etiqueta = obtenerEtiquetaRangoGestion(meses);
-    assert.ok(etiqueta.startsWith("Marzo 2026 a "));
+    assert.ok(etiqueta.startsWith("Noviembre 2026 a "));
   });
 
   it("habilita envío de Diciembre 2026 el 24/12/2026 y bloquea Enero 2027 hasta el 24 de enero 2027", () => {

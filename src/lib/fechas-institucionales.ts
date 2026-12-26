@@ -324,7 +324,7 @@ export function formatearMesInstitucional(
   return base;
 }
 
-export const MES_INICIO_GESTION_INSTITUCIONAL = "2026-03";
+export const MES_INICIO_GESTION_INSTITUCIONAL = "2026-11";
 
 function avanzarMesIso(mes_iso: string): string {
   const parsed = parsearMesIso(mes_iso);
