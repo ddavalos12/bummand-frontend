@@ -1,9 +1,50 @@
 import { clienteApi } from "./cliente-api";
 
 // Vercel Serverless Functions impone un límite estricto de 4.5 MB por cuerpo HTTP.
-// Todo archivo superior a 3 MB se fragmenta en bloques de 2.5 MB para evitar 413 / Failed to fetch.
-export const UMBRAL_SUBIDA_FRAGMENTADA_BYTES = 3 * 1024 * 1024;
-export const TAMANO_FRAGMENTO_BYTES = Math.floor(2.5 * 1024 * 1024);
+// Todo archivo superior a 2.5 MB se lee a memoria y se envía en fragmentos de 1 MB en base64 JSON
+// (~1.33 MB/petición), evitando errores ERR_UPLOAD_FILE_CHANGED, 413 y cortes multipart/WAF.
+export const UMBRAL_SUBIDA_FRAGMENTADA_BYTES = Math.floor(2.5 * 1024 * 1024);
+export const TAMANO_FRAGMENTO_BYTES = 1024 * 1024; // 1 MB exacto
+
+function convertirUint8ArrayABase64(bytes: Uint8Array): string {
+  const tamano_bloque = 0x8000;
+  let binario = "";
+  for (let i = 0; i < bytes.length; i += tamano_bloque) {
+    const sub = bytes.subarray(i, i + tamano_bloque);
+    binario += String.fromCharCode(...sub);
+  }
+  return btoa(binario);
+}
+
+async function leerBytesArchivoEnMemoria(archivo: File): Promise<Uint8Array> {
+  try {
+    const buffer = await archivo.arrayBuffer();
+    return new Uint8Array(buffer);
+  } catch (error) {
+    const detalle = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `No se pudo leer el archivo desde tu equipo (verifica que no esté bloqueado o en la nube sin descargar): ${detalle}`
+    );
+  }
+}
+
+async function ejecutarConReintentos<T>(
+  fn: () => Promise<T>,
+  max_reintentos = 3
+): Promise<T> {
+  let ultimo_error: unknown;
+  for (let intento = 0; intento <= max_reintentos; intento++) {
+    try {
+      return await fn();
+    } catch (error) {
+      ultimo_error = error;
+      if (intento < max_reintentos) {
+        await new Promise((r) => setTimeout(r, 800 * Math.pow(2, intento)));
+      }
+    }
+  }
+  throw ultimo_error;
+}
 
 const MESES_CORTOS_ES = [
   "ene",
@@ -143,68 +184,97 @@ export async function subirEvidenciaTareaConFragmentacion(parametros: {
     alProgresar,
   } = parametros;
 
-  if (archivo.size <= UMBRAL_SUBIDA_FRAGMENTADA_BYTES) {
-    alProgresar?.(25);
-    const form_data = new FormData();
-    form_data.append("archivo", archivo);
-    form_data.append("becario_id", String(becario_id));
-    if (periodo_id !== undefined && periodo_id !== null) {
-      form_data.append("periodo_id", String(periodo_id));
-    }
-    if (comentario_becario) {
-      form_data.append("comentario_becario", comentario_becario);
-    }
-    if (reemplazar_archivos) {
-      form_data.append("reemplazar_archivos", "true");
-    }
+  // Leer bytes completos en RAM para evitar ERR_UPLOAD_FILE_CHANGED en Chrome/OneDrive/WhatsApp
+  const bytes_archivo = await leerBytesArchivoEnMemoria(archivo);
 
-    const res = await clienteApi.post<any>(
-      `/evaluaciones/escuela-lideres/tarea/${tarea_numero}/evidencia`,
-      form_data,
-      { tiempo_espera_ms: 90000, reintentos: 1 }
-    );
+  if (bytes_archivo.length <= UMBRAL_SUBIDA_FRAGMENTADA_BYTES) {
+    alProgresar?.(25);
+    const res = await ejecutarConReintentos(async () => {
+      const form_data = new FormData();
+      form_data.append(
+        "archivo",
+        new Blob([bytes_archivo as BlobPart], {
+          type: archivo.type || "application/octet-stream",
+        }),
+        archivo.name
+      );
+      form_data.append("becario_id", String(becario_id));
+      if (periodo_id !== undefined && periodo_id !== null) {
+        form_data.append("periodo_id", String(periodo_id));
+      }
+      if (comentario_becario) {
+        form_data.append("comentario_becario", comentario_becario);
+      }
+      if (reemplazar_archivos) {
+        form_data.append("reemplazar_archivos", "true");
+      }
+
+      return clienteApi.post<any>(
+        `/evaluaciones/escuela-lideres/tarea/${tarea_numero}/evidencia`,
+        form_data,
+        { tiempo_espera_ms: 90000, reintentos: 0 }
+      );
+    }, 2);
     alProgresar?.(100);
     return res;
   }
 
-  // Subida fragmentada en bloques <= 2.5 MB para evitar límite 4.5 MB de Vercel
-  const total_fragmentos = Math.ceil(archivo.size / TAMANO_FRAGMENTO_BYTES);
+  // Subida fragmentada en bloques de 1 MB codificados en base64 JSON (~1.33 MB por petición)
+  const total_fragmentos = Math.ceil(bytes_archivo.length / TAMANO_FRAGMENTO_BYTES);
   const upload_id = generarUploadId(`t${tarea_numero}b${becario_id}`);
 
   for (let indice = 0; indice < total_fragmentos; indice++) {
     const inicio = indice * TAMANO_FRAGMENTO_BYTES;
-    const fin = Math.min(archivo.size, inicio + TAMANO_FRAGMENTO_BYTES);
-    const bloque = archivo.slice(inicio, fin);
+    const fin = Math.min(bytes_archivo.length, inicio + TAMANO_FRAGMENTO_BYTES);
+    const sub_bytes = bytes_archivo.subarray(inicio, fin);
+    const datos_base64 = convertirUint8ArrayABase64(sub_bytes);
 
-    const form_frag = new FormData();
-    form_frag.append("archivo", bloque, `${archivo.name}.part${indice}`);
-    form_frag.append("upload_id", upload_id);
-    form_frag.append("indice", String(indice));
-    form_frag.append("total_fragmentos", String(total_fragmentos));
-
-    await clienteApi.post(
-      `/evaluaciones/escuela-lideres/tarea/${tarea_numero}/evidencia/fragmento`,
-      form_frag,
-      { tiempo_espera_ms: 60000, reintentos: 1 }
-    );
+    try {
+      await ejecutarConReintentos(
+        () =>
+          clienteApi.post(
+            `/evaluaciones/escuela-lideres/tarea/${tarea_numero}/evidencia/fragmento-b64`,
+            {
+              upload_id,
+              indice,
+              total_fragmentos,
+              datos_base64,
+            },
+            { tiempo_espera_ms: 90000, reintentos: 0 }
+          ),
+        3
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Fallo al subir parte ${indice + 1}/${total_fragmentos} (${(
+          bytes_archivo.length /
+          (1024 * 1024)
+        ).toFixed(1)} MB): ${msg}`
+      );
+    }
 
     const pct = Math.min(90, Math.round(((indice + 1) / total_fragmentos) * 90));
     alProgresar?.(pct);
   }
 
-  const respuesta = await clienteApi.post<any>(
-    `/evaluaciones/escuela-lideres/tarea/${tarea_numero}/evidencia/completar`,
-    {
-      upload_id,
-      total_fragmentos,
-      nombre_archivo: archivo.name,
-      tipo_mime: archivo.type || undefined,
-      becario_id,
-      ...(periodo_id !== undefined && periodo_id !== null ? { periodo_id } : {}),
-      ...(comentario_becario ? { comentario_becario } : {}),
-      ...(reemplazar_archivos ? { reemplazar_archivos: true } : {}),
-    },
-    { tiempo_espera_ms: 90000, reintentos: 0 }
+  const respuesta = await ejecutarConReintentos(
+    () =>
+      clienteApi.post<any>(
+        `/evaluaciones/escuela-lideres/tarea/${tarea_numero}/evidencia/completar`,
+        {
+          upload_id,
+          total_fragmentos,
+          nombre_archivo: archivo.name,
+          tipo_mime: archivo.type || undefined,
+          becario_id,
+          ...(periodo_id !== undefined && periodo_id !== null ? { periodo_id } : {}),
+          ...(comentario_becario ? { comentario_becario } : {}),
+          ...(reemplazar_archivos ? { reemplazar_archivos: true } : {}),
+        },
+        { tiempo_espera_ms: 90000, reintentos: 0 }
+      ),
+    1
   );
   alProgresar?.(100);
   return respuesta;
@@ -220,60 +290,77 @@ export async function subirLecturaCatalogoConFragmentacion(parametros: {
   fecha_subida?: string;
 }> {
   const { archivo, alProgresar } = parametros;
+  const bytes_archivo = await leerBytesArchivoEnMemoria(archivo);
 
-  if (archivo.size <= UMBRAL_SUBIDA_FRAGMENTADA_BYTES) {
+  if (bytes_archivo.length <= UMBRAL_SUBIDA_FRAGMENTADA_BYTES) {
     alProgresar?.(25);
-    const form_data = new FormData();
-    form_data.append("archivo", archivo);
-    const res = await clienteApi.post<{
-      url?: string;
-      nombre?: string;
-      tamano_legible?: string;
-      fecha_subida?: string;
-    }>("/evaluaciones/escuela-lideres/catalogo-tareas/subir-lectura", form_data, {
-      tiempo_espera_ms: 90000,
-      reintentos: 1,
-    });
+    const res = await ejecutarConReintentos(async () => {
+      const form_data = new FormData();
+      form_data.append(
+        "archivo",
+        new Blob([bytes_archivo as BlobPart], {
+          type: archivo.type || "application/octet-stream",
+        }),
+        archivo.name
+      );
+      return clienteApi.post<{
+        url?: string;
+        nombre?: string;
+        tamano_legible?: string;
+        fecha_subida?: string;
+      }>("/evaluaciones/escuela-lideres/catalogo-tareas/subir-lectura", form_data, {
+        tiempo_espera_ms: 90000,
+        reintentos: 0,
+      });
+    }, 2);
     alProgresar?.(100);
     return res;
   }
 
-  const total_fragmentos = Math.ceil(archivo.size / TAMANO_FRAGMENTO_BYTES);
+  const total_fragmentos = Math.ceil(bytes_archivo.length / TAMANO_FRAGMENTO_BYTES);
   const upload_id = generarUploadId("lec");
 
   for (let indice = 0; indice < total_fragmentos; indice++) {
     const inicio = indice * TAMANO_FRAGMENTO_BYTES;
-    const fin = Math.min(archivo.size, inicio + TAMANO_FRAGMENTO_BYTES);
-    const bloque = archivo.slice(inicio, fin);
+    const fin = Math.min(bytes_archivo.length, inicio + TAMANO_FRAGMENTO_BYTES);
+    const sub_bytes = bytes_archivo.subarray(inicio, fin);
+    const datos_base64 = convertirUint8ArrayABase64(sub_bytes);
 
-    const form_frag = new FormData();
-    form_frag.append("archivo", bloque, `${archivo.name}.part${indice}`);
-    form_frag.append("upload_id", upload_id);
-    form_frag.append("indice", String(indice));
-    form_frag.append("total_fragmentos", String(total_fragmentos));
-
-    await clienteApi.post(
-      "/evaluaciones/escuela-lideres/catalogo-tareas/lectura-fragmento",
-      form_frag,
-      { tiempo_espera_ms: 60000, reintentos: 1 }
+    await ejecutarConReintentos(
+      () =>
+        clienteApi.post(
+          "/evaluaciones/escuela-lideres/catalogo-tareas/lectura-fragmento-b64",
+          {
+            upload_id,
+            indice,
+            total_fragmentos,
+            datos_base64,
+          },
+          { tiempo_espera_ms: 90000, reintentos: 0 }
+        ),
+      3
     );
     alProgresar?.(Math.min(90, Math.round(((indice + 1) / total_fragmentos) * 90)));
   }
 
-  const res = await clienteApi.post<{
-    url?: string;
-    nombre?: string;
-    tamano_legible?: string;
-    fecha_subida?: string;
-  }>(
-    "/evaluaciones/escuela-lideres/catalogo-tareas/lectura-completar",
-    {
-      upload_id,
-      total_fragmentos,
-      nombre_archivo: archivo.name,
-      tipo_mime: archivo.type || undefined,
-    },
-    { tiempo_espera_ms: 90000, reintentos: 0 }
+  const res = await ejecutarConReintentos(
+    () =>
+      clienteApi.post<{
+        url?: string;
+        nombre?: string;
+        tamano_legible?: string;
+        fecha_subida?: string;
+      }>(
+        "/evaluaciones/escuela-lideres/catalogo-tareas/lectura-completar",
+        {
+          upload_id,
+          total_fragmentos,
+          nombre_archivo: archivo.name,
+          tipo_mime: archivo.type || undefined,
+        },
+        { tiempo_espera_ms: 90000, reintentos: 0 }
+      ),
+    1
   );
   alProgresar?.(100);
   return res;
