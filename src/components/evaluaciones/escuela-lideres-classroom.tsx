@@ -73,6 +73,14 @@ import {
 import { toast } from "sonner";
 import { clienteApi, ErrorApi } from "@/lib/cliente-api";
 import {
+  combinarFechaYHoraLimite,
+  dividirFechaYHoraLimite,
+  formatearFechaHoraCompletaBolivia,
+  formatearFechaHoraDocumentoBolivia,
+  subirEvidenciaTareaConFragmentacion,
+  subirLecturaCatalogoConFragmentacion,
+} from "@/lib/subida-archivos-fragmentada";
+import {
   normalizarTextoComparacion,
   usarBecariosDesignadosMentor,
 } from "@/lib/filtro-mentor";
@@ -84,6 +92,7 @@ export interface LecturaPdfTarea {
   nombre: string;
   url: string;
   tamano?: string;
+  fecha_subida?: string;
 }
 
 export interface EnlaceLecturaTarea {
@@ -192,7 +201,7 @@ function normalizarArchivosEvidenciaRespuesta(item: any): ArchivoEvidenciaTarea[
           ? a.nombre.trim()
           : "Evidencia.pdf",
       tamano: a.tamano ?? null,
-      fecha_subida: a.fecha_subida ? String(a.fecha_subida).substring(0, 10) : null,
+      fecha_subida: a.fecha_subida ? String(a.fecha_subida) : null,
     });
   }
   if (lista.length === 0) {
@@ -207,7 +216,7 @@ function normalizarArchivosEvidenciaRespuesta(item: any): ArchivoEvidenciaTarea[
           "Evidencia.pdf",
         tamano: item?.archivo_tamano || item?.tamano_archivo || null,
         fecha_subida: item?.fecha_entrega
-          ? String(item.fecha_entrega).substring(0, 10)
+          ? String(item.fecha_entrega)
           : null,
       });
     }
@@ -490,6 +499,7 @@ export function EscuelaLideresClassroom({
   const [tarea_form_modulo, set_tarea_form_modulo] = useState<string>("Módulo I: Fundamentos del Carácter Diaconal");
   const [tarea_form_descripcion, set_tarea_form_descripcion] = useState<string>("");
   const [tarea_form_fecha_limite, set_tarea_form_fecha_limite] = useState<string>("2026-12-20");
+  const [tarea_form_hora_limite, set_tarea_form_hora_limite] = useState<string>("23:59");
   const [tarea_form_ponderacion, set_tarea_form_ponderacion] = useState<string>("8.33");
   const [lecturas_pdf, set_lecturas_pdf] = useState<LecturaPdfTarea[]>([]);
   const [subiendo_lectura_pdf, set_subiendo_lectura_pdf] = useState<boolean>(false);
@@ -511,6 +521,11 @@ export function EscuelaLideresClassroom({
   const [retroalimentacion_input, set_retroalimentacion_input] = useState<string>("");
   const [guardando_revision, set_guardando_revision] = useState<boolean>(false);
   const [subiendo_pdf_individual_admin, set_subiendo_pdf_individual_admin] = useState<boolean>(false);
+  const [progreso_modal_subida, set_progreso_modal_subida] = useState<{
+    actual: number;
+    total: number;
+    porcentaje: number;
+  } | null>(null);
 
   // Estado del Modal de Carga Masiva y Control de Entregas (23 becarios)
   const [modal_masivo_abierto, set_modal_masivo_abierto] = useState<boolean>(false);
@@ -538,6 +553,12 @@ export function EscuelaLideresClassroom({
     calificados: number;
   } | null>(null);
   const [subiendo_becario_fila_id, set_subiendo_becario_fila_id] = useState<number | null>(null);
+  const [progreso_fila_subida, set_progreso_fila_subida] = useState<{
+    becario_id: number;
+    actual: number;
+    total: number;
+    porcentaje: number;
+  } | null>(null);
   const [eliminacion_pdf_pendiente, set_eliminacion_pdf_pendiente] =
     useState<SolicitudEliminacionPdfClassroom | null>(null);
   const [eliminando_pdf_classroom, set_eliminando_pdf_classroom] = useState<boolean>(false);
@@ -671,7 +692,7 @@ export function EscuelaLideresClassroom({
               (es_pendiente_real ? undefined : base?.archivo_tamano),
             archivos_evidencia,
             fecha_entrega: item.fecha_entrega
-              ? String(item.fecha_entrega).substring(0, 10)
+              ? String(item.fecha_entrega)
               : es_pendiente_real
               ? undefined
               : base?.fecha_entrega,
@@ -688,7 +709,7 @@ export function EscuelaLideresClassroom({
               item.docente_revisor ||
               (es_pendiente_real ? undefined : base?.docente_revisor || "Pr. Samuel Quispe (CETI)"),
             fecha_revision: item.fecha_revision
-              ? String(item.fecha_revision).substring(0, 10)
+              ? String(item.fecha_revision)
               : es_pendiente_real
               ? undefined
               : base?.fecha_revision,
@@ -751,6 +772,7 @@ export function EscuelaLideresClassroom({
     set_tarea_form_modulo("Módulo VI: Proyección Eclesial y Diaconal");
     set_tarea_form_descripcion("");
     set_tarea_form_fecha_limite("2026-12-20");
+    set_tarea_form_hora_limite("23:59");
     set_tarea_form_ponderacion("8.33");
     set_lecturas_pdf([]);
     set_enlaces_lectura([]);
@@ -766,7 +788,9 @@ export function EscuelaLideresClassroom({
     set_tarea_form_titulo(tarea.titulo);
     set_tarea_form_modulo(tarea.modulo_tematico);
     set_tarea_form_descripcion(tarea.descripcion);
-    set_tarea_form_fecha_limite(tarea.fecha_limite);
+    const fecha_dividida = dividirFechaYHoraLimite(tarea.fecha_limite);
+    set_tarea_form_fecha_limite(fecha_dividida.fecha);
+    set_tarea_form_hora_limite(fecha_dividida.hora);
     set_tarea_form_ponderacion(String(tarea.ponderacion));
     set_lecturas_pdf(tarea.lecturas_pdf ? [...tarea.lecturas_pdf] : []);
     set_enlaces_lectura(tarea.enlaces_lectura ? [...tarea.enlaces_lectura] : []);
@@ -836,16 +860,7 @@ export function EscuelaLideresClassroom({
       for (const archivo of validos) {
         const tamano_str = formatearTamanoArchivoLegible(archivo.size);
         try {
-          const form_data = new FormData();
-          form_data.append("archivo", archivo);
-          const respuesta = await clienteApi.post<{
-            url?: string;
-            nombre?: string;
-            tamano_legible?: string;
-          }>("/evaluaciones/escuela-lideres/catalogo-tareas/subir-lectura", form_data, {
-            tiempo_espera_ms: 45000,
-            reintentos: 0,
-          });
+          const respuesta = await subirLecturaCatalogoConFragmentacion({ archivo });
 
           if (!respuesta?.url) {
             throw new Error("El servidor no devolvió la URL del archivo.");
@@ -855,6 +870,7 @@ export function EscuelaLideresClassroom({
             nombre: respuesta.nombre || archivo.name,
             url: respuesta.url,
             tamano: respuesta.tamano_legible || tamano_str,
+            fecha_subida: respuesta.fecha_subida || new Date().toISOString(),
           });
         } catch (error) {
           toast.error(`Error al subir "${archivo.name}"`, {
@@ -997,7 +1013,10 @@ export function EscuelaLideresClassroom({
       titulo: tarea_form_titulo.trim(),
       modulo: tarea_form_modulo.trim(),
       descripcion: tarea_form_descripcion.trim(),
-      fecha_limite: tarea_form_fecha_limite,
+      fecha_limite: combinarFechaYHoraLimite(
+        tarea_form_fecha_limite,
+        tarea_form_hora_limite
+      ),
       ponderacion: ponderacion_num,
       lecturas_pdf,
       enlaces_lectura: enlaces_finales,
@@ -1421,10 +1440,10 @@ export function EscuelaLideresClassroom({
                 : null,
             comentario_revisor: item.comentario_revisor || null,
             fecha_entrega: item.fecha_entrega
-              ? String(item.fecha_entrega).substring(0, 10)
+              ? String(item.fecha_entrega)
               : null,
             fecha_revision: item.fecha_revision
-              ? String(item.fecha_revision).substring(0, 10)
+              ? String(item.fecha_revision)
               : null,
           };
         });
@@ -1593,20 +1612,14 @@ export function EscuelaLideresClassroom({
         );
 
         try {
-          const form_data = new FormData();
-          form_data.append("archivo", item.archivo);
-          form_data.append("becario_id", String(becario_id_objetivo));
-          form_data.append("periodo_id", String(periodo_id_masivo));
-          form_data.append(
-            "comentario_becario",
-            "Evidencia cargada por coordinación desde Classroom Web."
-          );
-
-          const res_subida = await clienteApi.post<any>(
-            `/evaluaciones/escuela-lideres/tarea/${tarea_masiva_activa.numero}/evidencia`,
-            form_data,
-            { tiempo_espera_ms: 45000, reintentos: 0 }
-          );
+          const res_subida = await subirEvidenciaTareaConFragmentacion({
+            tarea_numero: tarea_masiva_activa.numero,
+            archivo: item.archivo,
+            becario_id: becario_id_objetivo,
+            periodo_id: periodo_id_masivo,
+            comentario_becario:
+              "Evidencia cargada por coordinación desde Classroom Web.",
+          });
 
           // Si se ingresó una calificación opcional (0-100), calificar inmediatamente
           const nota_texto = item.nota_100.trim();
@@ -1718,46 +1731,79 @@ export function EscuelaLideresClassroom({
     if (validos.length === 0) return;
 
     set_subiendo_becario_fila_id(fila.becario_id);
+    let subidos_ok = 0;
+    const errores_archivos: string[] = [];
+
     try {
-      const form_data = new FormData();
-      for (const archivo of validos) {
-        form_data.append("archivos", archivo);
-      }
-      form_data.append("becario_id", String(fila.becario_id));
-      form_data.append("periodo_id", String(periodo_id_masivo));
-      form_data.append(
-        "comentario_becario",
-        "Evidencia cargada individualmente por coordinación desde Classroom Web."
-      );
-
-      await clienteApi.post(
-        `/evaluaciones/escuela-lideres/tarea/${tarea_masiva_activa.numero}/evidencia`,
-        form_data,
-        { tiempo_espera_ms: 60000, reintentos: 0 }
-      );
-
-      toast.success(
-        validos.length === 1
-          ? `PDF añadido para ${fila.nombre_completo}`
-          : `${validos.length} PDFs añadidos para ${fila.nombre_completo}`,
-        {
-          description:
-            validos.length === 1
-              ? `Archivo "${validos[0].name}" registrado en Tarea #${tarea_masiva_activa.numero}.`
-              : `Todos los archivos quedaron guardados en Cloudflare R2 para Tarea #${tarea_masiva_activa.numero}.`,
+      // Subir archivo por archivo (con fragmentación automática si supera 3 MB)
+      // para nunca exceder el límite de 4.5 MB por petición de Vercel.
+      for (let idx = 0; idx < validos.length; idx++) {
+        const archivo = validos[idx];
+        set_progreso_fila_subida({
+          becario_id: fila.becario_id,
+          actual: idx + 1,
+          total: validos.length,
+          porcentaje: 10,
+        });
+        try {
+          await subirEvidenciaTareaConFragmentacion({
+            tarea_numero: tarea_masiva_activa.numero,
+            archivo,
+            becario_id: fila.becario_id,
+            periodo_id: periodo_id_masivo,
+            comentario_becario:
+              "Evidencia cargada individualmente por coordinación desde Classroom Web.",
+            alProgresar: (porcentaje) => {
+              set_progreso_fila_subida({
+                becario_id: fila.becario_id,
+                actual: idx + 1,
+                total: validos.length,
+                porcentaje,
+              });
+            },
+          });
+          subidos_ok++;
+        } catch (error_item) {
+          errores_archivos.push(
+            `"${archivo.name}": ${extraerMensajeError(error_item, "No se pudo subir")}`
+          );
         }
-      );
+      }
 
-      await Promise.all([
-        cargarEntregasTareaMasiva(tarea_masiva_activa.numero),
-        cargarTareas(),
-      ]);
-    } catch (error) {
-      toast.error(`Error al subir PDF(s) de ${fila.nombre_completo}`, {
-        description: extraerMensajeError(error, "No se pudo subir el documento."),
-      });
+      if (subidos_ok > 0) {
+        await Promise.all([
+          cargarEntregasTareaMasiva(tarea_masiva_activa.numero),
+          cargarTareas(),
+        ]);
+      }
+
+      if (errores_archivos.length === 0) {
+        toast.success(
+          subidos_ok === 1
+            ? `Documento añadido para ${fila.nombre_completo}`
+            : `${subidos_ok} documentos añadidos para ${fila.nombre_completo}`,
+          {
+            description:
+              subidos_ok === 1
+                ? `Archivo "${validos[0].name}" registrado en Tarea #${tarea_masiva_activa.numero}.`
+                : `Todos los archivos quedaron guardados en Cloudflare R2 para Tarea #${tarea_masiva_activa.numero}.`,
+          }
+        );
+      } else if (subidos_ok > 0) {
+        toast.warning(
+          `${subidos_ok} de ${validos.length} archivo(s) subidos para ${fila.nombre_completo}`,
+          {
+            description: `Con error: ${errores_archivos.join(" | ")}`,
+          }
+        );
+      } else {
+        toast.error(`Error al subir PDF(s) de ${fila.nombre_completo}`, {
+          description: errores_archivos.join(" | "),
+        });
+      }
     } finally {
       set_subiendo_becario_fila_id(null);
+      set_progreso_fila_subida(null);
     }
   };
 
@@ -1850,72 +1896,78 @@ export function EscuelaLideresClassroom({
     if (validos.length === 0) return;
 
     set_subiendo_pdf_individual_admin(true);
+    let subidos_ok = 0;
+    const errores_archivos: string[] = [];
+    let ultima_respuesta: any = null;
+
     try {
-      const form_data = new FormData();
-      for (const archivo of validos) {
-        form_data.append("archivos", archivo);
+      for (let idx = 0; idx < validos.length; idx++) {
+        const archivo = validos[idx];
+        set_progreso_modal_subida({
+          actual: idx + 1,
+          total: validos.length,
+          porcentaje: 10,
+        });
+        try {
+          ultima_respuesta = await subirEvidenciaTareaConFragmentacion({
+            tarea_numero: tarea_activa.numero,
+            archivo,
+            becario_id: becario_seleccionado_id,
+            comentario_becario:
+              comentario_entrega ||
+              "Evidencia cargada por el coordinador/docente desde el modal de revisión.",
+            alProgresar: (porcentaje) => {
+              set_progreso_modal_subida({
+                actual: idx + 1,
+                total: validos.length,
+                porcentaje,
+              });
+            },
+          });
+          subidos_ok++;
+        } catch (error_item) {
+          errores_archivos.push(
+            `"${archivo.name}": ${extraerMensajeError(error_item, "No se pudo subir")}`
+          );
+        }
       }
-      form_data.append("becario_id", String(becario_seleccionado_id));
-      form_data.append(
-        "comentario_becario",
-        comentario_entrega ||
-          "Evidencia cargada por el coordinador/docente desde el modal de revisión."
-      );
 
-      const respuesta = await clienteApi.post<any>(
-        `/evaluaciones/escuela-lideres/tarea/${tarea_activa.numero}/evidencia`,
-        form_data,
-        { tiempo_espera_ms: 60000, reintentos: 0 }
-      );
+      if (ultima_respuesta) {
+        const respuesta = ultima_respuesta;
+        const archivos_actualizados = normalizarArchivosEvidenciaRespuesta({
+          ...respuesta,
+          archivos_evidencia:
+            respuesta?.archivos_evidencia || respuesta?.entrega?.archivos_evidencia,
+        });
+        const primero = archivos_actualizados[0];
+        const url_nueva =
+          primero?.url ||
+          respuesta?.archivo_evidencia_url ||
+          respuesta?.url ||
+          respuesta?.entrega?.archivo_evidencia_url ||
+          "";
+        const nombre_nuevo =
+          primero?.nombre ||
+          respuesta?.nombre_archivo ||
+          respuesta?.entrega?.nombre_archivo ||
+          validos[0].name;
+        const tamano_nuevo =
+          primero?.tamano ||
+          respuesta?.tamano_archivo ||
+          respuesta?.entrega?.tamano_archivo ||
+          formatearTamanoArchivoLegible(validos[0].size);
+        const entrega_id_nueva = respuesta?.entrega?.id ?? tarea_activa.entrega_id;
+        const estado_nuevo: TareaCetiCanonica["estado"] =
+          respuesta?.entrega?.estado ||
+          (tarea_activa.estado === "revisado" ? "revisado" : "entregado");
 
-      const archivos_actualizados = normalizarArchivosEvidenciaRespuesta({
-        ...respuesta,
-        archivos_evidencia:
-          respuesta?.archivos_evidencia || respuesta?.entrega?.archivos_evidencia,
-      });
-      const primero = archivos_actualizados[0];
-      const url_nueva =
-        primero?.url ||
-        respuesta?.archivo_evidencia_url ||
-        respuesta?.url ||
-        respuesta?.entrega?.archivo_evidencia_url ||
-        "";
-      const nombre_nuevo =
-        primero?.nombre ||
-        respuesta?.nombre_archivo ||
-        respuesta?.entrega?.nombre_archivo ||
-        validos[0].name;
-      const tamano_nuevo =
-        primero?.tamano ||
-        respuesta?.tamano_archivo ||
-        respuesta?.entrega?.tamano_archivo ||
-        formatearTamanoArchivoLegible(validos[0].size);
-      const entrega_id_nueva = respuesta?.entrega?.id ?? tarea_activa.entrega_id;
-      const estado_nuevo: TareaCetiCanonica["estado"] =
-        respuesta?.entrega?.estado ||
-        (tarea_activa.estado === "revisado" ? "revisado" : "entregado");
-
-      set_archivo_entrega_nombre(nombre_nuevo);
-      set_archivo_entrega_url(url_nueva);
-      set_archivo_entrega_tamano(tamano_nuevo);
-      set_tarea_activa((prev) =>
-        prev
-          ? {
-              ...prev,
-              entrega_id: entrega_id_nueva,
-              estado: estado_nuevo,
-              archivo_nombre: nombre_nuevo,
-              archivo_url: url_nueva,
-              archivo_tamano: tamano_nuevo,
-              archivos_evidencia: archivos_actualizados,
-            }
-          : prev
-      );
-      set_tareas((prev) =>
-        prev.map((t) =>
-          t.numero === tarea_activa.numero
+        set_archivo_entrega_nombre(nombre_nuevo);
+        set_archivo_entrega_url(url_nueva);
+        set_archivo_entrega_tamano(tamano_nuevo);
+        set_tarea_activa((prev) =>
+          prev
             ? {
-                ...t,
+                ...prev,
                 entrega_id: entrega_id_nueva,
                 estado: estado_nuevo,
                 archivo_nombre: nombre_nuevo,
@@ -1923,25 +1975,49 @@ export function EscuelaLideresClassroom({
                 archivo_tamano: tamano_nuevo,
                 archivos_evidencia: archivos_actualizados,
               }
-            : t
-        )
-      );
+            : prev
+        );
+        set_tareas((prev) =>
+          prev.map((t) =>
+            t.numero === tarea_activa.numero
+              ? {
+                  ...t,
+                  entrega_id: entrega_id_nueva,
+                  estado: estado_nuevo,
+                  archivo_nombre: nombre_nuevo,
+                  archivo_url: url_nueva,
+                  archivo_tamano: tamano_nuevo,
+                  archivos_evidencia: archivos_actualizados,
+                }
+              : t
+          )
+        );
+        await cargarTareas();
+      }
 
-      toast.success(
-        validos.length === 1
-          ? "PDF añadido y asociado al becario correctamente"
-          : `${validos.length} PDFs añadidos y asociados al becario correctamente`,
-        {
-          description: `Total de archivos en esta tarea: ${archivos_actualizados.length}.`,
-        }
-      );
-      await cargarTareas();
-    } catch (error) {
-      toast.error("No se pudo subir el/los PDF(s) por el becario", {
-        description: extraerMensajeError(error, "Error al guardar el archivo en el servidor."),
-      });
+      if (errores_archivos.length === 0) {
+        toast.success(
+          subidos_ok === 1
+            ? "Documento añadido y asociado al becario correctamente"
+            : `${subidos_ok} documentos añadidos y asociados al becario correctamente`,
+          {
+            description: `Total de archivos en esta tarea: ${
+              ultima_respuesta?.archivos_evidencia?.length ?? subidos_ok
+            }.`,
+          }
+        );
+      } else if (subidos_ok > 0) {
+        toast.warning(`${subidos_ok} de ${validos.length} archivo(s) subidos`, {
+          description: `Con error: ${errores_archivos.join(" | ")}`,
+        });
+      } else {
+        toast.error("No se pudo subir el/los archivo(s) por el becario", {
+          description: errores_archivos.join(" | "),
+        });
+      }
     } finally {
       set_subiendo_pdf_individual_admin(false);
+      set_progreso_modal_subida(null);
     }
   };
 
@@ -2335,7 +2411,7 @@ export function EscuelaLideresClassroom({
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="flex items-center gap-1 font-mono">
                     <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                    Límite: {tarea.fecha_limite}
+                    Vencimiento: {formatearFechaHoraDocumentoBolivia(tarea.fecha_limite) || tarea.fecha_limite}
                   </span>
 
                   {es_supervisor_o_admin ? (
@@ -2459,7 +2535,7 @@ export function EscuelaLideresClassroom({
           </DialogHeader>
 
           <DialogBody className="p-6 space-y-4 flex-1 overflow-y-auto">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-bold text-[#035683]">Número de Tarea:</Label>
                 <Input
@@ -2473,11 +2549,21 @@ export function EscuelaLideresClassroom({
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold text-[#035683]">Fecha Límite de Entrega:</Label>
+                <Label className="text-xs font-bold text-[#035683]">Fecha Límite:</Label>
                 <Input
                   type="date"
                   value={tarea_form_fecha_limite}
                   onChange={(e) => set_tarea_form_fecha_limite(e.target.value)}
+                  className="h-9 text-xs font-mono rounded-xl border-slate-200"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-[#035683]">Hora Límite:</Label>
+                <Input
+                  type="time"
+                  value={tarea_form_hora_limite}
+                  onChange={(e) => set_tarea_form_hora_limite(e.target.value)}
                   className="h-9 text-xs font-mono rounded-xl border-slate-200"
                 />
               </div>
@@ -2597,6 +2683,14 @@ export function EscuelaLideresClassroom({
                           {pdf.tamano && (
                             <span className="text-[10px] text-muted-foreground font-mono shrink-0">
                               ({pdf.tamano})
+                            </span>
+                          )}
+                          {pdf.fecha_subida && (
+                            <span
+                              className="text-[10px] text-slate-500 font-mono shrink-0"
+                              title={formatearFechaHoraCompletaBolivia(pdf.fecha_subida)}
+                            >
+                              · {formatearFechaHoraDocumentoBolivia(pdf.fecha_subida)}
                             </span>
                           )}
                         </div>
@@ -2779,7 +2873,11 @@ export function EscuelaLideresClassroom({
                 </p>
                 <div className="pt-2 text-[11px] font-mono text-muted-foreground flex items-center gap-2">
                   <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                  Fecha límite de recepción canónica: <strong>{tarea_activa.fecha_limite}</strong>
+                  Vencimiento canónico:{" "}
+                  <strong>
+                    {formatearFechaHoraDocumentoBolivia(tarea_activa.fecha_limite) ||
+                      tarea_activa.fecha_limite}
+                  </strong>
                 </div>
 
                 {((tarea_activa.lecturas_pdf && tarea_activa.lecturas_pdf.length > 0) ||
@@ -2864,7 +2962,9 @@ export function EscuelaLideresClassroom({
                         )}
                         <span>
                           {subiendo_pdf_individual_admin
-                            ? "Subiendo PDF(s)..."
+                            ? progreso_modal_subida
+                              ? `Subiendo ${progreso_modal_subida.actual}/${progreso_modal_subida.total} (${progreso_modal_subida.porcentaje}%)...`
+                              : "Subiendo PDF(s)..."
                             : "Añadir PDF(s) por el becario"}
                         </span>
                       </label>
@@ -2923,9 +3023,22 @@ export function EscuelaLideresClassroom({
                                 <p className="text-xs font-bold text-slate-800 truncate" title={ev.nombre}>
                                   {ev.nombre}
                                 </p>
-                                <p className="text-[10px] text-muted-foreground">
-                                  {ev.tamano || "PDF"}
-                                  {ev.fecha_subida ? ` · ${ev.fecha_subida}` : ""} · Entregado por {nombre_becario_activo}
+                                <p
+                                  className="text-[10px] text-muted-foreground flex flex-wrap items-center gap-1"
+                                  title={formatearFechaHoraCompletaBolivia(
+                                    ev.fecha_subida || tarea_activa.fecha_entrega
+                                  )}
+                                >
+                                  <span>{ev.tamano || "PDF"}</span>
+                                  {(ev.fecha_subida || tarea_activa.fecha_entrega) && (
+                                    <span className="inline-flex items-center gap-0.5 font-mono text-[#035683] font-semibold">
+                                      · <Clock className="w-2.5 h-2.5 shrink-0" />
+                                      {formatearFechaHoraDocumentoBolivia(
+                                        ev.fecha_subida || tarea_activa.fecha_entrega
+                                      )}
+                                    </span>
+                                  )}
+                                  <span>· Entregado por {nombre_becario_activo}</span>
                                 </p>
                               </div>
                             </div>
@@ -3815,11 +3928,21 @@ export function EscuelaLideresClassroom({
                                               <p className="font-semibold text-slate-700 truncate max-w-[165px]">
                                                 {arch.nombre || "Evidencia.pdf"}
                                               </p>
-                                              <p className="text-[10px] text-muted-foreground font-mono">
-                                                {arch.tamano || "PDF"}
-                                                {arch.fecha_subida || fila.fecha_entrega
-                                                  ? ` · ${arch.fecha_subida || fila.fecha_entrega}`
-                                                  : ""}
+                                              <p
+                                                className="text-[10px] text-muted-foreground font-mono flex items-center gap-1 flex-wrap"
+                                                title={formatearFechaHoraCompletaBolivia(
+                                                  arch.fecha_subida || fila.fecha_entrega
+                                                )}
+                                              >
+                                                <span>{arch.tamano || "PDF"}</span>
+                                                {(arch.fecha_subida || fila.fecha_entrega) && (
+                                                  <span className="inline-flex items-center gap-0.5 text-[#035683] font-semibold">
+                                                    · <Clock className="w-2.5 h-2.5 shrink-0" />
+                                                    {formatearFechaHoraDocumentoBolivia(
+                                                      arch.fecha_subida || fila.fecha_entrega
+                                                    )}
+                                                  </span>
+                                                )}
                                               </p>
                                             </div>
                                           </button>
@@ -3905,7 +4028,10 @@ export function EscuelaLideresClassroom({
                                       )}
                                       <span>
                                         {esta_subiendo_fila
-                                          ? "Subiendo..."
+                                          ? progreso_fila_subida &&
+                                            progreso_fila_subida.becario_id === fila.becario_id
+                                            ? `${progreso_fila_subida.actual}/${progreso_fila_subida.total} (${progreso_fila_subida.porcentaje}%)`
+                                            : "Subiendo..."
                                           : tiene_pdf
                                           ? "Añadir PDF(s)"
                                           : "Subir PDF(s)"}

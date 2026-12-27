@@ -123,10 +123,22 @@ export class ClienteApi {
           marca_tiempo,
         };
       }
+      if (respuesta.status === 413) {
+        return {
+          mensaje:
+            "El archivo supera el límite de tamaño por petición del servidor. El sistema reintentará con carga fragmentada.",
+        };
+      }
       return {
         mensaje: respuesta.statusText || `Error HTTP ${respuesta.status}`,
       };
     } catch {
+      if (respuesta.status === 413) {
+        return {
+          mensaje:
+            "El archivo supera el límite de tamaño por petición del servidor.",
+        };
+      }
       return {
         mensaje: respuesta.statusText || `Error HTTP ${respuesta.status}`,
       };
@@ -137,9 +149,11 @@ export class ClienteApi {
     ruta: string,
     opciones: OpcionesPeticion = {}
   ): Promise<T> {
+    const es_form_data =
+      typeof FormData !== "undefined" && opciones.body instanceof FormData;
     const {
-      reintentos = 1,
-      tiempo_espera_ms = 8000,
+      reintentos = es_form_data ? 0 : 1,
+      tiempo_espera_ms = es_form_data ? 90000 : 15000,
       omitir_manejo_401 = false,
       omitir_autenticacion = false,
       ...opciones_fetch
