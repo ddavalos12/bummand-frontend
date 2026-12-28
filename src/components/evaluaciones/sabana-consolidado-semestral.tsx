@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Combobox, OpcionCombobox } from "@/components/ui/combobox";
 import {
   Download,
@@ -21,7 +20,6 @@ import {
   GraduationCap,
   BookOpen,
   Award,
-  Eye,
   FileSpreadsheet,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -80,7 +78,6 @@ export function SabanaConsolidadoSemestral() {
   const [total_titulares_bd, set_total_titulares_bd] = useState<number>(0);
   const [busqueda, set_busqueda] = useState<string>("");
   const [filtro_calificacion, set_filtro_calificacion] = useState<string>("todos");
-  const [becario_detalle, set_becario_detalle] = useState<BecarioEvaluacionSemestral | null>(null);
   const [filtro_beca, set_filtro_beca] = useState<string>("todos");
   const [pestaña_activa, set_pestaña_activa] = useState<string>("consolidado");
 
@@ -326,7 +323,7 @@ export function SabanaConsolidadoSemestral() {
                 <TableBody>
                   {becarios_filtrados.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={15} className="text-center py-8 text-xs text-muted-foreground">
+                      <TableCell colSpan={14} className="text-center py-8 text-xs text-muted-foreground">
                         No existen calificaciones ni evaluaciones semestrales registradas en este período.
                       </TableCell>
                     </TableRow>
@@ -372,18 +369,6 @@ export function SabanaConsolidadoSemestral() {
                         </TableCell>
                         <TableCell className="font-mono font-bold text-center text-[#035683]">
                           Bs {b.tipo_beca}
-                        </TableCell>
-                        <TableCell className="text-center whitespace-nowrap">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => set_becario_detalle(b)}
-                            className="h-7 px-2 text-[#035683] hover:text-[#00ABBD] hover:bg-[#035683]/5 font-bold text-xs gap-1"
-                            title="Auditar expediente individual"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Auditar</span>
-                          </Button>
                         </TableCell>
                       </TableRow>
                     );
