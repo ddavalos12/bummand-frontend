@@ -80,58 +80,32 @@ interface FormularioMentorModalProps extends Omit<FormularioMentorBaseProps, "mo
   alCambiarAbierto: (abierto: boolean) => void;
 }
 
-const CALIFICACIONES_DEFAULT_18: Record<number, number> = {
-  1: 10,
-  2: 10,
-  3: 10,
-  4: 10,
-  5: 10,
-  6: 10,
-  7: 10,
-  8: 9,
-  9: 10,
-  10: 10,
-  11: 10,
-  12: 10,
-  13: 10,
-  14: 9,
-  15: 9,
-  16: 9,
-  17: 10,
-  18: 10,
-};
-
 const RESPUESTAS_ABIERTAS_DEFAULT: Record<number, string> = {
   19: "",
   20: "",
   21: "",
 };
 
-const PUNTAJES_ABIERTOS_DEFAULT: Record<number, number> = {
-  19: 3.33,
-  20: 3.33,
-  21: 3.34,
-};
-
 function normalizarCalificaciones18(
-  crudo?: Record<number, number> | number[]
+  crudo?: Record<number | string, number> | number[]
 ): Record<number, number> {
-  if (!crudo) return CALIFICACIONES_DEFAULT_18;
+  if (!crudo) return {};
   if (Array.isArray(crudo)) {
-    const mapa: Record<number, number> = { ...CALIFICACIONES_DEFAULT_18 };
+    const mapa: Record<number, number> = {};
     crudo.forEach((val, idx) => {
       const num = Number(val);
-      if (!Number.isNaN(num) && idx < 18) {
+      if (!Number.isNaN(num) && num >= 1 && num <= 10 && idx < 18) {
         mapa[idx + 1] = num;
       }
     });
     return mapa;
   }
-  const mapa: Record<number, number> = { ...CALIFICACIONES_DEFAULT_18 };
+  const mapa: Record<number, number> = {};
   for (const [clave, valor] of Object.entries(crudo)) {
-    const idx = Number(clave);
+    const clave_limpia = String(clave).replace(/^pregunta_/, "");
+    const idx = Number(clave_limpia);
     const num = Number(valor);
-    if (!Number.isNaN(idx) && !Number.isNaN(num)) {
+    if (!Number.isNaN(idx) && idx >= 1 && idx <= 18 && !Number.isNaN(num) && num >= 1 && num <= 10) {
       mapa[idx] = num;
     }
   }
@@ -174,19 +148,15 @@ export function FormularioMentorContenido({
     new Date().toISOString().substring(0, 10)
   );
 
-  // Bloque 1: Calificaciones de las 18 preguntas en escala 1-10
-  const [calificaciones_18, set_calificaciones_18] = useState<Record<number, number>>(
-    CALIFICACIONES_DEFAULT_18
-  );
+  // Bloque 1: Calificaciones de las 18 preguntas en escala 1-10 (sin selección predeterminada)
+  const [calificaciones_18, set_calificaciones_18] = useState<Record<number, number>>({});
 
-  // Bloque 2: Preguntas Abiertas 19 al 21
+  // Bloque 2: Preguntas Abiertas 19 al 21 (solo retroalimentación cualitativa, sin puntaje manual)
   const [respuestas_abiertas, set_respuestas_abiertas] = useState<Record<number, string>>(
     RESPUESTAS_ABIERTAS_DEFAULT
   );
 
-  const [puntajes_abiertos, set_puntajes_abiertos] = useState<Record<number, number>>(
-    PUNTAJES_ABIERTOS_DEFAULT
-  );
+  const [mostrar_faltantes, set_mostrar_faltantes] = useState<boolean>(false);
 
   const [codigo_verificacion, set_codigo_verificacion] = useState<string>("");
   const [identidad_verificada, set_identidad_verificada] = useState<boolean>(false);
@@ -216,28 +186,13 @@ export function FormularioMentorContenido({
         if (evaluacion_inicial.fecha) set_fecha_evaluacion(evaluacion_inicial.fecha);
         if (evaluacion_inicial.calificaciones_1_18) {
           set_calificaciones_18(normalizarCalificaciones18(evaluacion_inicial.calificaciones_1_18));
+        } else {
+          set_calificaciones_18({});
         }
         set_respuestas_abiertas({
           19: evaluacion_inicial.respuestas_abiertas?.[19] ?? evaluacion_inicial.pregunta_19_apoyo ?? "",
           20: evaluacion_inicial.respuestas_abiertas?.[20] ?? evaluacion_inicial.pregunta_20_destacado ?? "",
           21: evaluacion_inicial.respuestas_abiertas?.[21] ?? evaluacion_inicial.pregunta_21_sugerencias ?? "",
-        });
-        set_puntajes_abiertos({
-          19:
-            evaluacion_inicial.puntajes_abiertos?.[19] ??
-            (evaluacion_inicial.puntaje_19 !== undefined
-              ? Number(evaluacion_inicial.puntaje_19)
-              : PUNTAJES_ABIERTOS_DEFAULT[19]),
-          20:
-            evaluacion_inicial.puntajes_abiertos?.[20] ??
-            (evaluacion_inicial.puntaje_20 !== undefined
-              ? Number(evaluacion_inicial.puntaje_20)
-              : PUNTAJES_ABIERTOS_DEFAULT[20]),
-          21:
-            evaluacion_inicial.puntajes_abiertos?.[21] ??
-            (evaluacion_inicial.puntaje_21 !== undefined
-              ? Number(evaluacion_inicial.puntaje_21)
-              : PUNTAJES_ABIERTOS_DEFAULT[21]),
         });
         if (evaluacion_inicial.codigo_verificacion) {
           set_codigo_verificacion(evaluacion_inicial.codigo_verificacion);
@@ -251,12 +206,12 @@ export function FormularioMentorContenido({
       } else {
         set_mentor_nombre(nombre_mentor_inicial || usuario?.nombre || "");
         set_unidad_agencia(unidad_agencia_inicial);
-        set_calificaciones_18(CALIFICACIONES_DEFAULT_18);
+        set_calificaciones_18({});
         set_respuestas_abiertas(RESPUESTAS_ABIERTAS_DEFAULT);
-        set_puntajes_abiertos(PUNTAJES_ABIERTOS_DEFAULT);
         set_identidad_verificada(acceso_autorizado);
         set_codigo_verificacion("");
       }
+      set_mostrar_faltantes(false);
       set_hay_modificaciones(false);
     }
   }, [abierto, evaluacion_inicial, unidad_agencia_inicial, nombre_mentor_inicial, acceso_autorizado, usuario]);
@@ -269,20 +224,25 @@ export function FormularioMentorContenido({
     }));
   };
 
-  const suma_18 = Object.values(calificaciones_18).reduce((a, b) => a + b, 0);
-  const promedio_18_sobre_10 = Number((suma_18 / 18).toFixed(2));
-
-  const suma_abiertas_sobre_10 = Number(
-    (
-      (puntajes_abiertos[19] || 0) +
-      (puntajes_abiertos[20] || 0) +
-      (puntajes_abiertos[21] || 0)
-    ).toFixed(2)
+  const preguntas_faltantes = PREGUNTAS_MENTOR_ESCALA.map((p) => p.numero).filter(
+    (num) => calificaciones_18[num] === undefined || calificaciones_18[num] === null
   );
-
-  const nota_final_sobre_20 = Number(
-    Math.min(promedio_18_sobre_10 + suma_abiertas_sobre_10, 20).toFixed(1)
+  const respondidas_18 = PREGUNTAS_MENTOR_ESCALA.length - preguntas_faltantes.length;
+  const suma_18 = PREGUNTAS_MENTOR_ESCALA.reduce(
+    (acc, p) => acc + (calificaciones_18[p.numero] ?? 0),
+    0
   );
+  const promedio_18_sobre_10 =
+    respondidas_18 > 0 ? Number((suma_18 / respondidas_18).toFixed(2)) : 0;
+
+  const nota_calculada_sobre_20 =
+    respondidas_18 > 0 ? Number(Math.min(promedio_18_sobre_10 * 2, 20).toFixed(1)) : 0;
+  const nota_final_sobre_20 =
+    solo_lectura &&
+    evaluacion_inicial?.nota_final_20 !== undefined &&
+    evaluacion_inicial?.nota_final_20 !== null
+      ? Number(evaluacion_inicial.nota_final_20)
+      : nota_calculada_sobre_20;
 
   const intentarCerrarModal = () => {
     if (solo_lectura || !alCambiarAbierto) {
@@ -306,6 +266,26 @@ export function FormularioMentorContenido({
       return;
     }
 
+    if (preguntas_faltantes.length > 0) {
+      set_mostrar_faltantes(true);
+      const primera = preguntas_faltantes[0];
+      const resumen = preguntas_faltantes
+        .slice(0, 5)
+        .map((n) => `#${n}`)
+        .join(", ");
+      toast.error(
+        `Faltan ${preguntas_faltantes.length} pregunta(s) por calificar`,
+        {
+          description: `Por favor seleccione una puntuación del 1 al 10 en todas las preguntas (${resumen}${preguntas_faltantes.length > 5 ? "..." : ""}).`,
+        }
+      );
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(`pregunta-mentor-${primera}`);
+        el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
+
     set_guardando(true);
     try {
       await clienteApi.post(
@@ -320,11 +300,8 @@ export function FormularioMentorContenido({
           fecha: fecha_evaluacion,
           calificaciones_1_18: calificaciones_18,
           pregunta_19_apoyo: respuestas_abiertas[19] || "",
-          puntaje_19: Number((puntajes_abiertos[19] ?? 0).toFixed(2)),
           pregunta_20_destacado: respuestas_abiertas[20] || "",
-          puntaje_20: Number((puntajes_abiertos[20] ?? 0).toFixed(2)),
           pregunta_21_sugerencias: respuestas_abiertas[21] || "",
-          puntaje_21: Number((puntajes_abiertos[21] ?? 0).toFixed(2)),
           modalidad_llenado:
             qr_validado && !sesion_mentor_autorizada ? "qr_publico" : "perfil_supervisor",
           ...(codigo_verificacion.trim() ? { codigo_verificacion: codigo_verificacion.trim() } : {}),
@@ -432,7 +409,9 @@ export function FormularioMentorContenido({
           </Button>
         )}
         <Badge className="bg-[#035683] text-white font-mono text-xs font-bold px-3 py-1">
-          NOTA FINAL: {nota_final_sobre_20} / 20 PUNTOS
+          {respondidas_18 === 18 || solo_lectura
+            ? `NOTA FINAL: ${nota_final_sobre_20} / 20 PUNTOS`
+            : `AVANCE: ${respondidas_18} / 18 PREGUNTAS`}
         </Badge>
       </div>
     </div>
@@ -662,7 +641,7 @@ export function FormularioMentorContenido({
             </div>
           </div>
 
-          {/* 3. BLOQUE 1: PREGUNTAS 1 AL 18 (ESCALA 1 AL 10 = 10 PUNTOS) */}
+          {/* 3. BLOQUE 1: PREGUNTAS 1 AL 18 (ESCALA 1 AL 10 SIN PRESELECCIÓN) */}
           <div className="space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 border-b border-[#E5E7EB] gap-1">
               <div>
@@ -671,50 +650,93 @@ export function FormularioMentorContenido({
                   Bloque 1: Preguntas 1 al 18 (Escala del 1 al 10)
                 </h4>
                 <p className="text-xs text-muted-foreground">
-                  Marque una sola opción en cada pregunta. 1 = valoración más baja, 10 = la mejor. Las 18 calificaciones se promedian para obtener un máximo de <strong>10 puntos</strong>.
+                  Seleccione una puntuación del 1 al 10 en cada criterio (1 = valoración más baja, 10 = excelente). Todas las preguntas son obligatorias.
                 </p>
               </div>
               <Badge variant="outline" className="font-mono text-xs font-bold text-[#035683] border-[#035683]/30 self-start sm:self-auto">
-                Promedio Bloque 1: {promedio_18_sobre_10} / 10 pts
+                {respondidas_18 === 0
+                  ? "0 / 18 respondidas"
+                  : `${respondidas_18} / 18 · Promedio: ${promedio_18_sobre_10} / 10`}
               </Badge>
             </div>
 
             <div className="space-y-3">
               {PREGUNTAS_MENTOR_ESCALA.map((pm) => {
-                const calif = calificaciones_18[pm.numero] || 10;
+                const calif = calificaciones_18[pm.numero];
+                const sin_responder = calif === undefined || calif === null;
+                const marcar_error = mostrar_faltantes && sin_responder && !solo_lectura;
+
                 return (
                   <div
                     key={pm.numero}
-                    className="p-3 bg-white border border-[#E5E7EB] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-[#00ABBD]/50 transition-colors"
+                    id={`pregunta-mentor-${pm.numero}`}
+                    className={`p-3.5 bg-white border rounded-xl space-y-2.5 transition-colors ${
+                      marcar_error
+                        ? "border-rose-400 bg-rose-50/30"
+                        : "border-[#E5E7EB] hover:border-[#00ABBD]/60"
+                    }`}
                   >
-                    <div className="space-y-0.5 flex-1 pr-2">
-                      <span className="font-mono text-[11px] font-bold text-[#00ABBD]">
-                        #{pm.numero}
-                      </span>
-                      <p className="text-xs font-semibold text-slate-800 leading-snug">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs sm:text-[13px] font-semibold text-slate-800 leading-snug">
+                        <span className="font-mono font-bold text-[#035683] mr-1.5">
+                          {pm.numero}.
+                        </span>
                         {pm.enunciado}
+                        {!solo_lectura && (
+                          <span className="text-rose-600 ml-1" aria-hidden="true">
+                            *
+                          </span>
+                        )}
                       </p>
+
+                      {!sin_responder ? (
+                        <Badge className="bg-[#035683]/10 text-[#035683] border border-[#035683]/25 font-mono text-[10px] font-bold shrink-0">
+                          {calif} / 10
+                        </Badge>
+                      ) : marcar_error ? (
+                        <Badge
+                          variant="outline"
+                          className="border-rose-300 bg-rose-50 text-rose-700 text-[10px] font-bold shrink-0"
+                        >
+                          Pendiente
+                        </Badge>
+                      ) : null}
                     </div>
 
-                    {/* Selector interactivo de 1 a 10 */}
-                    <div className="grid grid-cols-5 sm:flex sm:items-center gap-1.5 sm:gap-1 shrink-0">
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
-                        <button
-                          key={num}
-                          type="button"
-                          disabled={solo_lectura}
-                          onClick={() => !solo_lectura && asignarNotaPregunta(pm.numero, num)}
-                          className={`w-8 h-8 sm:w-7 sm:h-7 rounded-lg text-xs font-mono font-bold transition-all ${
-                            calif === num
-                              ? "bg-[#035683] text-white shadow-xs scale-105"
-                              : solo_lectura
-                              ? "bg-slate-100 text-slate-300 cursor-not-allowed opacity-40"
-                              : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                          }`}
-                        >
-                          {num}
-                        </button>
-                      ))}
+                    {/* Escala horizontal contigua estilo encuesta (1 al 10, sin selección inicial) */}
+                    <div className="space-y-1">
+                      <div
+                        role="radiogroup"
+                        aria-label={`Pregunta ${pm.numero}: ${pm.enunciado}`}
+                        className="grid grid-cols-10 border border-slate-400 rounded-md overflow-hidden divide-x divide-slate-400 bg-white"
+                      >
+                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => {
+                          const seleccionado = calif === num;
+                          return (
+                            <button
+                              key={num}
+                              type="button"
+                              role="radio"
+                              aria-checked={seleccionado}
+                              disabled={solo_lectura}
+                              onClick={() => !solo_lectura && asignarNotaPregunta(pm.numero, num)}
+                              className={`h-9 sm:h-10 text-xs sm:text-sm font-medium transition-colors flex items-center justify-center ${
+                                seleccionado
+                                  ? "bg-[#035683] text-white font-bold"
+                                  : solo_lectura
+                                  ? "bg-white text-slate-300 cursor-not-allowed"
+                                  : "bg-white text-slate-700 hover:bg-[#035683]/10 active:bg-[#035683]/20 cursor-pointer"
+                              }`}
+                            >
+                              {num}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 px-0.5">
+                        <span>Más bajo</span>
+                        <span>Excelente</span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -722,65 +744,35 @@ export function FormularioMentorContenido({
             </div>
           </div>
 
-          {/* 4. BLOQUE 2: PREGUNTAS ABIERTAS 19 AL 21 (MÁXIMO 10 PUNTOS) */}
+          {/* 4. BLOQUE 2: PREGUNTAS ABIERTAS 19 AL 21 (CUALITATIVAS, SIN PUNTAJE MANUAL) */}
           <div className="space-y-3 pt-2">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 border-b border-[#E5E7EB] gap-1">
               <div>
                 <h4 className="text-sm font-bold text-[#035683] flex items-center gap-2">
                   <FileText className="w-4 h-4 text-[#00ABBD]" />
-                  Bloque 2: Preguntas Abiertas 19 al 21 (Máximo 10 Puntos)
+                  Bloque 2: Preguntas Abiertas 19 al 21
                 </h4>
                 <p className="text-xs text-muted-foreground">
-                  Escriba su apreciación cualitativa y asigne el puntaje correspondiente a cada pregunta abierta.
+                  Escriba su apreciación cualitativa y sugerencias sobre el desempeño del becario.
                 </p>
               </div>
-              <Badge variant="outline" className="font-mono text-xs font-bold text-[#035683] border-[#035683]/30 self-start sm:self-auto">
-                Total Bloque 2: {suma_abiertas_sobre_10} / 10 pts
-              </Badge>
             </div>
 
             <div className="space-y-4">
               {PREGUNTAS_ABIERTAS_MENTOR.map((pa) => {
                 const respuesta = respuestas_abiertas[pa.numero] || "";
-                const puntaje = puntajes_abiertos[pa.numero] ?? pa.puntaje_maximo;
                 return (
                   <div
                     key={pa.numero}
                     className="p-4 bg-slate-50 border border-[#E5E7EB] rounded-xl space-y-2"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-0.5">
-                        <span className="font-mono text-[11px] font-bold text-[#00ABBD]">
-                          Pregunta #{pa.numero}
-                        </span>
-                        <p className="text-xs font-semibold text-[#035683] leading-snug">
-                          {pa.enunciado}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <Label className="text-[11px] text-muted-foreground">Puntaje:</Label>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          max={pa.puntaje_maximo}
-                          value={puntaje}
-                          disabled={solo_lectura}
-                          onChange={(e) => {
-                            const val = parseFloat(e.target.value) || 0;
-                            set_hay_modificaciones(true);
-                            set_puntajes_abiertos((prev) => ({
-                              ...prev,
-                              [pa.numero]: Math.min(Math.max(val, 0), pa.puntaje_maximo),
-                            }));
-                          }}
-                          className="w-16 h-8 text-xs font-mono font-bold text-center bg-white disabled:bg-slate-100 disabled:text-slate-700"
-                        />
-                        <span className="text-xs text-muted-foreground font-mono">
-                          / {pa.puntaje_maximo} pts
-                        </span>
-                      </div>
+                    <div className="space-y-0.5">
+                      <span className="font-mono text-[11px] font-bold text-[#00ABBD]">
+                        Pregunta #{pa.numero}
+                      </span>
+                      <p className="text-xs font-semibold text-[#035683] leading-snug">
+                        {pa.enunciado}
+                      </p>
                     </div>
 
                     <Textarea
@@ -808,11 +800,19 @@ export function FormularioMentorContenido({
           <div className="p-4 bg-emerald-50/70 border border-emerald-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="space-y-1 text-emerald-900">
               <span className="font-bold block">Desglose Oficial del Cálculo (Reglamento BUMAND):</span>
-              <p className="font-mono">
-                Preguntas 1 al 18: {suma_18} ÷ 18 = <strong>{promedio_18_sobre_10} / 10 pts</strong>
-              </p>
-              <p className="font-mono">
-                Preguntas 19 al 21: suma asignada = <strong>{suma_abiertas_sobre_10} / 10 pts</strong>
+              {respondidas_18 > 0 ? (
+                <p className="font-mono">
+                  Preguntas 1 al 18 ({respondidas_18}/18): {suma_18} ÷ {respondidas_18} ={" "}
+                  <strong>{promedio_18_sobre_10} / 10 pts</strong> (× 2 ={" "}
+                  <strong>{nota_final_sobre_20} / 20 pts</strong>)
+                </p>
+              ) : (
+                <p className="text-slate-600">
+                  Seleccione una puntuación del 1 al 10 en las 18 preguntas para calcular la calificación.
+                </p>
+              )}
+              <p className="text-[11px] text-emerald-800/90">
+                Preguntas 19 al 21: retroalimentación cualitativa del mentor.
               </p>
             </div>
 
@@ -821,7 +821,8 @@ export function FormularioMentorContenido({
                 Calificación Definitiva Mentor
               </span>
               <span className="font-mono text-2xl font-bold text-[#035683]">
-                {nota_final_sobre_20} <span className="text-xs font-normal text-slate-600">/ 20 Pts</span>
+                {respondidas_18 > 0 || solo_lectura ? nota_final_sobre_20 : "—"}{" "}
+                <span className="text-xs font-normal text-slate-600">/ 20 Pts</span>
               </span>
             </div>
           </div>
