@@ -2206,39 +2206,42 @@ export function generarPdfEscuelaLideres(
     sanitizarTextoPdf(f.permiso || "SIN PERMISO"),
     `Bs ${Number(f.multa_bs || 0).toFixed(2)}`,
     sanitizarTextoPdf(f.estado_final || "PUNTUAL"),
+    "",
   ]);
 
   autoTable(doc, {
     startY: 38,
-    head: [["#", "Estudiante Becario", "C.I.", "Fecha", "Hora Prog.", "Hora GPS", "Retraso", "Permiso", "Multa Bs", "Estado Final"]],
+    head: [["#", "Estudiante Becario", "C.I.", "Fecha", "Hora Prog.", "Hora GPS", "Retraso", "Permiso", "Multa Bs", "Estado Final", "Firma"]],
     body:
       filas.length > 0
         ? filas
-        : [["-", "Sin registros de Escuela de Líderes en el intervalo", "-", "-", "14:30", "-", "0 m", "-", "Bs 0.00", "-"]],
+        : [["-", "Sin registros de Escuela de Líderes en el intervalo", "-", "-", "14:30", "-", "0 m", "-", "Bs 0.00", "-", ""]],
     theme: "striped",
     headStyles: {
       fillColor: COLOR_PRIMARIO,
       textColor: [255, 255, 255],
       fontStyle: "bold",
-      fontSize: 6.5,
+      fontSize: 6.3,
       halign: "center",
     },
     bodyStyles: {
-      fontSize: 6.3,
+      fontSize: 6.1,
       textColor: COLOR_TEXTO_OSCURO,
       cellPadding: 1.5,
+      minCellHeight: 7,
     },
     columnStyles: {
-      0: { halign: "center", cellWidth: 7 },
-      1: { fontStyle: "bold", cellWidth: 34 },
-      2: { halign: "center", cellWidth: 15 },
-      3: { halign: "center", cellWidth: 18 },
-      4: { halign: "center", cellWidth: 13 },
-      5: { halign: "center", cellWidth: 15 },
-      6: { halign: "center", cellWidth: 13 },
-      7: { halign: "center", cellWidth: 24 },
-      8: { halign: "right", fontStyle: "bold", cellWidth: 17 },
-      9: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 34 },
+      0: { halign: "center", cellWidth: 6 },
+      1: { fontStyle: "bold", cellWidth: 30 },
+      2: { halign: "center", cellWidth: 14 },
+      3: { halign: "center", cellWidth: 16 },
+      4: { halign: "center", cellWidth: 11 },
+      5: { halign: "center", cellWidth: 14 },
+      6: { halign: "center", cellWidth: 11 },
+      7: { halign: "center", cellWidth: 22 },
+      8: { halign: "right", fontStyle: "bold", cellWidth: 15 },
+      9: { halign: "center", fontStyle: "bold", textColor: COLOR_PRIMARIO, cellWidth: 27 },
+      10: { halign: "center", cellWidth: 24, fillColor: [255, 255, 255] },
     },
     margin: { left: 10, right: 10, bottom: 32 },
   });
