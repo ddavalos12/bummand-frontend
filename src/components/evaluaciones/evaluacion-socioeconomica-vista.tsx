@@ -66,6 +66,11 @@ import {
   PREGUNTAS_BIENESTAR_INICIALES,
 } from "./evaluaciones-datos-semestre";
 import { CuestionarioBienestarModal } from "./cuestionario-bienestar-modal";
+import {
+  obtenerLetraInciso,
+  normalizarIncisoAlfabetico,
+  reindexarOpcionesInciso,
+} from "@/lib/incisos-bienestar";
 
 export type CategoriaBienestar =
   | "todas"
@@ -92,7 +97,7 @@ export interface RegistroSocioeconomicoBecario {
   estado?: "pendiente" | "en_revision" | "aprobado" | "completado" | string;
   convalidado?: boolean;
   observaciones?: string;
-  respuestas: Record<number, "A" | "B" | "C" | "D">;
+  respuestas: Record<number, string>;
   supervisor_id?: number | null;
   supervisor_nombre?: string | null;
 }
@@ -110,6 +115,26 @@ function obtenerCategoriaPorNumero(numero: number): Exclude<CategoriaBienestar, 
   return "Estudios y Proyecto de Vida";
 }
 
+function normalizarCategoriaBienestar(
+  categoria_raw: unknown,
+  numero: number
+): Exclude<CategoriaBienestar, "todas"> {
+  const txt = String(categoria_raw || "").toLowerCase();
+  if (txt.includes("hogar") || txt.includes("ingreso") || txt.includes("econom") || txt.includes("identidad")) {
+    return "Hogar e Ingresos";
+  }
+  if (txt.includes("salud") || txt.includes("servicio") || txt.includes("vivienda") || txt.includes("transporte") || txt.includes("nutric")) {
+    return "Salud y Servicios Básicos";
+  }
+  if (txt.includes("convivencia") || txt.includes("seguridad") || txt.includes("entorno") || txt.includes("desarrollo")) {
+    return "Convivencia y Seguridad";
+  }
+  if (txt.includes("estudio") || txt.includes("proyecto") || txt.includes("universit") || txt.includes("futuro")) {
+    return "Estudios y Proyecto de Vida";
+  }
+  return obtenerCategoriaPorNumero(numero);
+}
+
 function determinarColorSemaforo(puntaje_20: number): "verde" | "amarillo" | "rojo" {
   if (puntaje_20 >= 12) return "verde";
   if (puntaje_20 >= 8) return "amarillo";
@@ -124,25 +149,65 @@ function normalizarSemaforo(valor: unknown, puntaje_20: number): "verde" | "amar
   return determinarColorSemaforo(puntaje_20);
 }
 
-function normalizarMapaRespuestas(
-  raw: unknown
-): Record<number, "A" | "B" | "C" | "D"> {
+function normalizarMapaRespuestas(raw: unknown): Record<number, string> {
   if (!raw || typeof raw !== "object") return {};
-  const resultado: Record<number, "A" | "B" | "C" | "D"> = {};
+  const resultado: Record<number, string> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const num = parseInt(String(k).replace(/\D+/g, ""), 10);
     if (isNaN(num) || num < 1) continue;
-    const inciso =
+    const valor_raw =
       typeof v === "string"
-        ? v.toUpperCase().trim()
+        ? v
         : typeof v === "object" && v !== null && "respuesta" in v
-        ? String((v as { respuesta?: unknown }).respuesta || "").toUpperCase().trim()
+        ? (v as { respuesta?: unknown }).respuesta
         : "";
-    if (inciso === "A" || inciso === "B" || inciso === "C" || inciso === "D") {
+    const inciso = normalizarIncisoAlfabetico(valor_raw);
+    if (inciso) {
       resultado[num] = inciso;
     }
   }
   return resultado;
+}
+
+function mapearCatalogoDesdeServidor(
+  lista_raw: unknown[]
+): PreguntaBienestarExtendida[] {
+  return lista_raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item, idx) => {
+      const numero = Number(item.numero_orden ?? item.numero ?? idx + 1) || idx + 1;
+      const opciones_crudas = Array.isArray(item.opciones) ? item.opciones : [];
+      const opciones: OpcionBienestar[] = opciones_crudas.map((op: any, op_idx: number) => {
+        const puntaje_num = Number(op?.puntaje ?? 0);
+        const puntaje = Number.isFinite(puntaje_num) ? puntaje_num : 0;
+        const sem_raw = String(op?.color_semaforo ?? op?.semaforo ?? "").toLowerCase();
+        const color_semaforo: "verde" | "amarillo" | "rojo" =
+          sem_raw === "verde" || sem_raw === "amarillo" || sem_raw === "rojo"
+            ? sem_raw
+            : puntaje >= 0.75
+            ? "verde"
+            : puntaje >= 0.4
+            ? "amarillo"
+            : "rojo";
+        return {
+          inciso:
+            normalizarIncisoAlfabetico(op?.inciso ?? op?.letra) ||
+            obtenerLetraInciso(op_idx),
+          texto: String(op?.texto ?? op?.descripcion ?? ""),
+          puntaje,
+          color_semaforo,
+        };
+      });
+      return {
+        id: Number(item.id) || idx + 1,
+        numero,
+        titulo: String(item.titulo || `Indicador ${numero}`),
+        enunciado: String(item.enunciado || item.pregunta || ""),
+        categoria: normalizarCategoriaBienestar(item.categoria, numero),
+        opciones,
+      };
+    })
+    .sort((a, b) => a.numero - b.numero);
 }
 
 const NOMINA_INICIAL_SOCIOECONOMICA: RegistroSocioeconomicoBecario[] = [];
@@ -188,7 +253,7 @@ export function EvaluacionSocioeconomicaVista() {
   const [busqueda_nomina, set_busqueda_nomina] = useState<string>("");
 
   // Respuestas activas en el cuestionario en pantalla
-  const [respuestas_activas, set_respuestas_activas] = useState<Record<number, "A" | "B" | "C" | "D">>({});
+  const [respuestas_activas, set_respuestas_activas] = useState<Record<number, string>>({});
 
   const [guardando_evaluacion, set_guardando_evaluacion] = useState<boolean>(false);
   const [becario_enviado, set_becario_enviado] = useState<boolean>(false);
@@ -202,9 +267,10 @@ export function EvaluacionSocioeconomicaVista() {
   const [puntaje_revision_input, set_puntaje_revision_input] = useState<string>("0.0");
   const [semaforo_revision_input, set_semaforo_revision_input] = useState<"verde" | "amarillo" | "rojo">("verde");
   const [observaciones_revision_input, set_observaciones_revision_input] = useState<string>("");
-  const [respuestas_revision, set_respuestas_revision] = useState<Record<number, "A" | "B" | "C" | "D">>({});
+  const [respuestas_revision, set_respuestas_revision] = useState<Record<number, string>>({});
   const [guardando_revision_modal, set_guardando_revision_modal] = useState<boolean>(false);
   const [aprobando_becario_id, set_aprobando_becario_id] = useState<number | null>(null);
+  const [eliminando_becario_id, set_eliminando_becario_id] = useState<number | null>(null);
 
   // Estados para edición institucional de preguntas (Pestaña 3)
   const [pregunta_editando_id, set_pregunta_editando_id] = useState<number | null>(null);
@@ -212,6 +278,8 @@ export function EvaluacionSocioeconomicaVista() {
   const [form_enunciado, set_form_enunciado] = useState<string>("");
   const [form_categoria, set_form_categoria] = useState<Exclude<CategoriaBienestar, "todas">>("Hogar e Ingresos");
   const [form_opciones, set_form_opciones] = useState<OpcionBienestar[]>([]);
+  const [guardando_catalogo, set_guardando_catalogo] = useState<boolean>(false);
+  const [cambios_catalogo_pendientes, set_cambios_catalogo_pendientes] = useState<boolean>(false);
 
   const cargarNominaSocioeconomica = useCallback(async () => {
     set_cargando_nomina(true);
@@ -298,37 +366,54 @@ export function EvaluacionSocioeconomicaVista() {
     }
   }, []);
 
-  useEffect(() => {
-    cargarNominaSocioeconomica();
-  }, [cargarNominaSocioeconomica]);
+  const cargarCatalogoPreguntas = useCallback(async () => {
+    try {
+      const respuesta = await clienteApi.get<unknown>("/evaluaciones/cuestionario-bienestar");
+      if (Array.isArray(respuesta) && respuesta.length > 0) {
+        const mapeadas = mapearCatalogoDesdeServidor(respuesta);
+        if (mapeadas.length > 0) {
+          set_preguntas(mapeadas);
+          try {
+            localStorage.setItem(
+              "bumand_cuestionario_bienestar_preguntas",
+              JSON.stringify(mapeadas)
+            );
+          } catch {
+            // Ignorar cuota de almacenamiento
+          }
+          return;
+        }
+      }
+    } catch {
+      // Respaldo a caché local si el servidor no responde
+    }
 
-  useTiempoReal({
-    eventos: {
-      evaluacion_actualizada: () => {
-        cargarNominaSocioeconomica();
-      },
-    },
-  });
-
-  // Cargar catálogo personalizado desde localStorage si existe
-  useEffect(() => {
     try {
       const guardado = localStorage.getItem("bumand_cuestionario_bienestar_preguntas");
       if (guardado) {
         const parseado = JSON.parse(guardado);
         if (Array.isArray(parseado) && parseado.length > 0) {
-          set_preguntas(
-            parseado.map((p: PreguntaBienestarExtendida) => ({
-              ...p,
-              categoria: p.categoria || obtenerCategoriaPorNumero(p.numero),
-            }))
-          );
+          set_preguntas(mapearCatalogoDesdeServidor(parseado));
         }
       }
-    } catch (_e) {
+    } catch {
       // Mantener las 26 preguntas oficiales por defecto
     }
   }, []);
+
+  useEffect(() => {
+    cargarNominaSocioeconomica();
+    cargarCatalogoPreguntas();
+  }, [cargarNominaSocioeconomica, cargarCatalogoPreguntas]);
+
+  useTiempoReal({
+    eventos: {
+      evaluacion_actualizada: () => {
+        cargarNominaSocioeconomica();
+        cargarCatalogoPreguntas();
+      },
+    },
+  });
 
   const nomina_para_rol = useMemo(
     () => filtrarPorMentor(nomina_becarios),
@@ -481,7 +566,63 @@ export function EvaluacionSocioeconomicaVista() {
     }
   };
 
-  const seleccionarInciso = (numero_pregunta: number, inciso: "A" | "B" | "C" | "D") => {
+  const eliminarEvaluacionBecario = (
+    becario: RegistroSocioeconomicoBecario,
+    cerrar_modal_al_final = false
+  ) => {
+    const id_destino = becario.becario_id || becario.id;
+    confirmarEliminacionRegistro({
+      titulo: "¿Eliminar evaluación socioeconómica?",
+      descripcion: `Se eliminará la evaluación registrada de ${becario.nombre_completo} (${becario.puntaje_20.toFixed(1)} / 20 pts) y quedará nuevamente en estado Pendiente para que el becario pueda volver a realizar el cuestionario desde la app móvil o la web.`,
+      nombre_item: `Evaluación Socioeconómica · ${becario.nombre_completo}`,
+      onConfirmar: async () => {
+        set_eliminando_becario_id(becario.id);
+        try {
+          await clienteApi.delete(`/evaluaciones/socioeconomica/${id_destino}`);
+
+          set_nomina_becarios((prev) =>
+            prev.map((item) =>
+              item.id === becario.id
+                ? {
+                    ...item,
+                    respuestas_completadas: 0,
+                    puntaje_20: 0,
+                    semaforo: "amarillo",
+                    estado: "pendiente",
+                    convalidado: false,
+                    observaciones: "Evaluación socioeconómica pendiente de registro.",
+                    respuestas: {},
+                  }
+                : item
+            )
+          );
+
+          if (becario_seleccionado_id === becario.id) {
+            set_respuestas_activas({});
+          }
+
+          if (cerrar_modal_al_final) {
+            set_modal_revision_abierto(false);
+            set_becario_en_revision(null);
+          }
+
+          await cargarNominaSocioeconomica();
+        } catch (error) {
+          const msg =
+            (error as { mensaje?: string; message?: string })?.mensaje ||
+            (error as { mensaje?: string; message?: string })?.message ||
+            "No se pudo eliminar la evaluación socioeconómica.";
+          toast.error("Error al eliminar evaluación", { description: msg });
+          throw error;
+        } finally {
+          set_eliminando_becario_id(null);
+        }
+      },
+      mensaje_exito: `Evaluación de ${becario.nombre_completo} eliminada. El becario ya puede volver a realizarla.`,
+    });
+  };
+
+  const seleccionarInciso = (numero_pregunta: number, inciso: string) => {
     set_respuestas_activas((prev) => ({
       ...prev,
       [numero_pregunta]: inciso,
@@ -611,7 +752,7 @@ export function EvaluacionSocioeconomicaVista() {
     set_form_titulo(pregunta.titulo);
     set_form_enunciado(pregunta.enunciado);
     set_form_categoria(pregunta.categoria || obtenerCategoriaPorNumero(pregunta.numero));
-    set_form_opciones(pregunta.opciones.map((o) => ({ ...o })));
+    set_form_opciones(reindexarOpcionesInciso(pregunta.opciones.map((o) => ({ ...o }))));
   };
 
   const actualizarOpcionEnEdicion = (
@@ -624,8 +765,58 @@ export function EvaluacionSocioeconomicaVista() {
     );
   };
 
+  const anadirOpcionEnEdicion = () => {
+    set_form_opciones((prev) => {
+      const siguiente_inciso = obtenerLetraInciso(prev.length);
+      return [
+        ...prev,
+        {
+          inciso: siguiente_inciso,
+          texto: "",
+          puntaje: 0.5,
+          color_semaforo: "amarillo",
+        },
+      ];
+    });
+  };
+
+  const eliminarOpcionEnEdicion = (indice: number) => {
+    set_form_opciones((prev) => {
+      if (prev.length <= 1) {
+        toast.warning("Cada pregunta debe conservar al menos una opción.");
+        return prev;
+      }
+      const restantes = prev.filter((_, i) => i !== indice);
+      return reindexarOpcionesInciso(restantes);
+    });
+  };
+
   const aplicarEdicionPregunta = () => {
     if (!pregunta_editando_id) return;
+    if (form_opciones.length === 0) {
+      toast.error("Agregue al menos una opción antes de aplicar los cambios.");
+      return;
+    }
+    const opciones_limpias: OpcionBienestar[] = reindexarOpcionesInciso(
+      form_opciones.map((op) => {
+        const puntaje_num = Number.isFinite(Number(op.puntaje))
+          ? Math.max(Number(op.puntaje), 0)
+          : 0;
+        const color_semaforo: "verde" | "amarillo" | "rojo" =
+          puntaje_num >= 0.75
+            ? "verde"
+            : puntaje_num >= 0.4
+            ? "amarillo"
+            : "rojo";
+        return {
+          ...op,
+          texto: op.texto.trim() || `Opción ${op.inciso}`,
+          puntaje: puntaje_num,
+          color_semaforo,
+        };
+      })
+    );
+
     set_preguntas((prev) =>
       prev.map((p) =>
         p.id === pregunta_editando_id
@@ -634,14 +825,15 @@ export function EvaluacionSocioeconomicaVista() {
               titulo: form_titulo.trim() || p.titulo,
               enunciado: form_enunciado.trim() || p.enunciado,
               categoria: form_categoria,
-              opciones: form_opciones,
+              opciones: opciones_limpias,
             }
           : p
       )
     );
     set_pregunta_editando_id(null);
+    set_cambios_catalogo_pendientes(true);
     toast.success("Pregunta modificada en el catálogo activo", {
-      description: "Recuerde presionar 'Guardar Catálogo Institucional' para persistir los cambios.",
+      description: `Se configuraron ${opciones_limpias.length} opciones (${opciones_limpias[0].inciso} – ${opciones_limpias[opciones_limpias.length - 1].inciso}). Presione 'Guardar Catálogo Institucional' para publicar los cambios.`,
     });
   };
 
@@ -661,21 +853,67 @@ export function EvaluacionSocioeconomicaVista() {
       ],
     };
     set_preguntas((prev) => [...prev, nueva_pregunta]);
-    set_respuestas_activas((prev) => ({ ...prev, [nuevo_numero]: "A" }));
+    set_cambios_catalogo_pendientes(true);
     iniciarEdicionPregunta(nueva_pregunta);
-    toast.success(`Pregunta #${nuevo_numero} añadida al instrumento institucional`);
+    toast.success(`Pregunta #${nuevo_numero} añadida al instrumento institucional`, {
+      description: "Puede añadir todas las opciones que necesite (A..Z, AA, AB...) desde el editor.",
+    });
   };
 
   const manejarGuardarCatalogoInstitucional = async () => {
+    set_guardando_catalogo(true);
     try {
-      localStorage.setItem("bumand_cuestionario_bienestar_preguntas", JSON.stringify(preguntas));
-      await clienteApi.put("/evaluaciones/cuestionario-bienestar", { preguntas }).catch(() => {});
+      const payload_preguntas = preguntas.map((p, idx) => ({
+        id: Number.isInteger(p.id) && p.id > 0 && p.id <= 2147483647 ? p.id : undefined,
+        numero_orden: idx + 1,
+        titulo: p.titulo.trim() || `Indicador ${idx + 1}`,
+        enunciado: p.enunciado.trim(),
+        categoria: p.categoria || obtenerCategoriaPorNumero(idx + 1),
+        activa: true,
+        opciones: reindexarOpcionesInciso(p.opciones).map((o) => ({
+          inciso: o.inciso,
+          texto: o.texto.trim(),
+          puntaje: Number.isFinite(Number(o.puntaje)) ? Math.max(Number(o.puntaje), 0) : 0,
+          semaforo:
+            o.color_semaforo ||
+            (Number(o.puntaje) >= 0.75
+              ? "verde"
+              : Number(o.puntaje) >= 0.4
+              ? "amarillo"
+              : "rojo"),
+        })),
+      }));
+
+      const guardadas_servidor = await clienteApi.put<unknown>(
+        "/evaluaciones/cuestionario-bienestar",
+        { preguntas: payload_preguntas }
+      );
+
+      const catalogo_final =
+        Array.isArray(guardadas_servidor) && guardadas_servidor.length > 0
+          ? mapearCatalogoDesdeServidor(guardadas_servidor)
+          : preguntas.map((p, idx) => ({ ...p, numero: idx + 1 }));
+
+      set_preguntas(catalogo_final);
+      set_cambios_catalogo_pendientes(false);
+      localStorage.setItem(
+        "bumand_cuestionario_bienestar_preguntas",
+        JSON.stringify(catalogo_final)
+      );
+
+      await cargarNominaSocioeconomica();
 
       toast.success("Catálogo del Cuestionario de Bienestar actualizado institucionalmente", {
-        description: `Se guardaron ${preguntas.length} preguntas activas para el Semestre II.`,
+        description: `Se guardaron ${catalogo_final.length} preguntas activas y quedaron disponibles en la web y en la APK.`,
       });
-    } catch (_e) {
-      toast.error("Error al guardar la configuración del cuestionario.");
+    } catch (error) {
+      const msg =
+        (error as { mensaje?: string; message?: string })?.mensaje ||
+        (error as { mensaje?: string; message?: string })?.message ||
+        "Error al guardar la configuración del cuestionario en el servidor.";
+      toast.error("No se pudo guardar el catálogo", { description: msg });
+    } finally {
+      set_guardando_catalogo(false);
     }
   };
 
@@ -720,7 +958,7 @@ export function EvaluacionSocioeconomicaVista() {
                   </span>
                 </div>
                 <h1 className="text-lg sm:text-xl font-bold font-display text-white leading-snug">
-                  Evaluación Socioeconómica — Cuestionario de Bienestar Personal, Social y Universitario (26 Preguntas)
+                  Evaluación Socioeconómica — Cuestionario de Bienestar Personal, Social y Universitario ({preguntas.length} Preguntas)
                 </h1>
                 {es_admin_o_supervisor ? (
                   <p className="text-xs text-white/85 leading-relaxed max-w-4xl">
@@ -728,7 +966,7 @@ export function EvaluacionSocioeconomicaVista() {
                   </p>
                 ) : (
                   <p className="text-xs text-white/85 leading-relaxed max-w-4xl">
-                    Instrumento semestral de acompañamiento de Trabajo Social de la Fundación Diaconía FRIF-IFD. Seleccione con sinceridad un inciso (A, B, C o D) en cada una de las 26 preguntas según su situación actual de hogar, salud, convivencia y estudios.
+                    Instrumento semestral de acompañamiento de Trabajo Social de la Fundación Diaconía FRIF-IFD. Seleccione con sinceridad una opción en cada una de las {preguntas.length} preguntas según su situación actual de hogar, salud, convivencia y estudios.
                   </p>
                 )}
               </div>
@@ -757,7 +995,7 @@ export function EvaluacionSocioeconomicaVista() {
                   className="h-9 px-3.5 bg-[#00ABBD] hover:bg-[#00ABBD]/90 text-[#035683] font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs"
                 >
                   <Settings className="w-3.5 h-3.5" />
-                  Editar 26 Preguntas
+                  Editar {preguntas.length} Preguntas
                 </Button>
               </div>
             )}
@@ -1022,7 +1260,7 @@ export function EvaluacionSocioeconomicaVista() {
                               >
                                 <div className="flex items-start gap-2.5">
                                   <span
-                                    className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold ${
+                                    className={`min-w-6 px-1.5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold ${
                                       esta_seleccionada
                                         ? "bg-[#FFB600] text-[#035683]"
                                         : "bg-white text-slate-400 border border-slate-200"
@@ -1098,7 +1336,7 @@ export function EvaluacionSocioeconomicaVista() {
                       Nómina Oficial Socioeconómica por Becario (Semestre II)
                     </CardTitle>
                     <CardDescription className="text-xs text-muted-foreground">
-                      Resultados consolidados sobre 20 puntos del Cuestionario de Bienestar Universitario (26 Preguntas).
+                      Resultados consolidados sobre 20 puntos del Cuestionario de Bienestar Universitario ({preguntas.length} Preguntas).
                     </CardDescription>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -1201,20 +1439,40 @@ export function EvaluacionSocioeconomicaVista() {
                               </div>
                             </td>
 
-                            {/* 8va Columna: Acciones ("Revisar" y "Aprobar") */}
+                            {/* 8va Columna: Acciones ("Revisar", "Aprobar" y "Eliminar") */}
                             <td className="py-3 px-4 text-right">
-                              <BotonesAccionEvaluacion
-                                estado={esta_aprobado ? "completado" : "pendiente"}
-                                alRevisar={() => abrirModalRevisionBecario(becario)}
-                                titulo_revisar="Revisar las 26 respuestas del becario, ajustar puntaje y agregar observaciones"
-                                texto_pendiente="Aprobar"
-                                titulo_pendiente="Aprobar y convalidar evaluación socioeconómica"
-                                alEjecutarPendiente={() => aprobarDirectamenteBecario(becario)}
-                                texto_completado="Aprobado"
-                                titulo_completado="Evaluación aprobada — clic para revisar o re-evaluar"
-                                alHacerClicCompletado={() => abrirModalRevisionBecario(becario)}
-                                cargando={aprobando_becario_id === becario.id}
-                              />
+                              <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                                <BotonesAccionEvaluacion
+                                  estado={esta_aprobado ? "completado" : "pendiente"}
+                                  alRevisar={() => abrirModalRevisionBecario(becario)}
+                                  titulo_revisar={`Revisar las ${becario.total_preguntas} respuestas del becario, ajustar puntaje y agregar observaciones`}
+                                  texto_pendiente="Aprobar"
+                                  titulo_pendiente="Aprobar y convalidar evaluación socioeconómica"
+                                  alEjecutarPendiente={() => aprobarDirectamenteBecario(becario)}
+                                  texto_completado="Aprobado"
+                                  titulo_completado="Evaluación aprobada — clic para revisar o re-evaluar"
+                                  alHacerClicCompletado={() => abrirModalRevisionBecario(becario)}
+                                  cargando={aprobando_becario_id === becario.id}
+                                />
+                                {(!esta_pendiente || esta_aprobado || becario.respuestas_completadas > 0 || becario.puntaje_20 > 0) && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={eliminando_becario_id === becario.id}
+                                    onClick={() => eliminarEvaluacionBecario(becario, false)}
+                                    title="Eliminar evaluación socioeconómica para que el becario pueda volver a realizarla"
+                                    className="h-8 px-2.5 border-rose-300 text-rose-700 hover:bg-rose-50 bg-white rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                  >
+                                    {eliminando_becario_id === becario.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+                                    ) : (
+                                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                                    )}
+                                    <span>Eliminar</span>
+                                  </Button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1237,7 +1495,7 @@ export function EvaluacionSocioeconomicaVista() {
                       </h3>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Conforme al documento oficial (&ldquo;Sujeto a modificación de la institución&rdquo;), Trabajo Social y Administración pueden editar enunciados, categorías e incisos A, B, C, D o añadir nuevas preguntas.
+                      Conforme al documento oficial (&ldquo;Sujeto a modificación de la institución&rdquo;), Trabajo Social y Administración pueden editar enunciados, categorías e incisos ilimitados (A, B, C... Z, AA, AB...) o añadir nuevas preguntas.
                     </p>
                   </div>
 
@@ -1253,11 +1511,22 @@ export function EvaluacionSocioeconomicaVista() {
                     </Button>
                     <Button
                       size="sm"
+                      disabled={guardando_catalogo}
                       onClick={manejarGuardarCatalogoInstitucional}
-                      className="h-9 px-4 bg-[#035683] hover:bg-[#035683]/90 text-white font-bold rounded-xl text-xs flex items-center gap-1.5"
+                      className={`h-9 px-4 font-bold rounded-xl text-xs flex items-center gap-1.5 ${
+                        cambios_catalogo_pendientes
+                          ? "bg-amber-600 hover:bg-amber-700 text-white shadow-sm"
+                          : "bg-[#035683] hover:bg-[#035683]/90 text-white"
+                      }`}
                     >
-                      <Save className="w-3.5 h-3.5 text-[#FFB600]" />
-                      Guardar Catálogo Institucional
+                      {guardando_catalogo ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFB600]" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5 text-[#FFB600]" />
+                      )}
+                      {cambios_catalogo_pendientes
+                        ? "Guardar Cambios del Catálogo"
+                        : "Guardar Catálogo Institucional"}
                     </Button>
                   </div>
                 </CardContent>
@@ -1312,19 +1581,41 @@ export function EvaluacionSocioeconomicaVista() {
                       </div>
                     </div>
 
-                    {/* Edición de los Incisos A, B, C, D */}
-                    <div className="space-y-2">
-                      <Label className="text-xs font-bold text-[#035683]">
-                        Configuración de Incisos y Puntajes Internos
-                      </Label>
+                    {/* Edición de Incisos ilimitados (A..Z, AA, AB...) */}
+                    <div className="space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <Label className="text-xs font-bold text-[#035683]">
+                            Configuración de Incisos y Puntajes Internos
+                          </Label>
+                          <p className="text-[11px] text-muted-foreground">
+                            {form_opciones.length} {form_opciones.length === 1 ? "opción" : "opciones"} configuradas
+                            {form_opciones.length > 0
+                              ? ` (${form_opciones[0].inciso} – ${form_opciones[form_opciones.length - 1].inciso})`
+                              : ""}
+                            {" · "}Secuencia ilimitada: A–Z, AA, AB...
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={anadirOpcionEnEdicion}
+                          className="h-8 px-3 border-[#00ABBD] text-[#035683] hover:bg-[#00ABBD]/10 rounded-xl text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto"
+                        >
+                          <PlusCircle className="w-3.5 h-3.5 text-[#00ABBD]" />
+                          Añadir Opción (Inciso {obtenerLetraInciso(form_opciones.length)})
+                        </Button>
+                      </div>
+
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {form_opciones.map((op, idx) => (
                           <div
-                            key={op.inciso}
+                            key={`${op.inciso}-${idx}`}
                             className="p-3 rounded-xl border border-[#E5E7EB] bg-slate-50 space-y-2"
                           >
-                            <div className="flex items-center justify-between">
-                              <Badge className="bg-[#035683] text-white font-mono text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <Badge className="bg-[#035683] text-white font-mono text-xs px-2.5">
                                 Inciso {op.inciso}
                               </Badge>
                               <div className="flex items-center gap-1.5">
@@ -1333,7 +1624,7 @@ export function EvaluacionSocioeconomicaVista() {
                                   type="number"
                                   step="0.01"
                                   min="0"
-                                  max="1"
+                                  max="10"
                                   value={op.puntaje}
                                   onChange={(e) =>
                                     actualizarOpcionEnEdicion(
@@ -1344,16 +1635,40 @@ export function EvaluacionSocioeconomicaVista() {
                                   }
                                   className="w-20 h-7 text-xs font-mono text-center border-[#E5E7EB] bg-white"
                                 />
+                                {form_opciones.length > 1 && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => eliminarOpcionEnEdicion(idx)}
+                                    title={`Eliminar inciso ${op.inciso}`}
+                                    className="h-7 w-7 p-0 text-rose-600 hover:bg-rose-50 hover:text-rose-700 rounded-lg"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </Button>
+                                )}
                               </div>
                             </div>
                             <Input
                               value={op.texto}
+                              placeholder={`Texto de la opción ${op.inciso}...`}
                               onChange={(e) => actualizarOpcionEnEdicion(idx, "texto", e.target.value)}
                               className="h-8 text-xs border-[#E5E7EB] bg-white"
                             />
                           </div>
                         ))}
                       </div>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={anadirOpcionEnEdicion}
+                        className="w-full h-9 border-dashed border-[#00ABBD] text-[#035683] hover:bg-[#00ABBD]/5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
+                      >
+                        <PlusCircle className="w-3.5 h-3.5 text-[#00ABBD]" />
+                        Añadir otra opción (Inciso {obtenerLetraInciso(form_opciones.length)})
+                      </Button>
                     </div>
 
                     <div className="flex justify-end gap-2 pt-2">
@@ -1425,7 +1740,12 @@ export function EvaluacionSocioeconomicaVista() {
                             descripcion: `¿Está seguro de eliminar la pregunta #${p.numero} (${p.titulo}) del Cuestionario de Bienestar Universitario?`,
                             nombre_item: `Pregunta #${p.numero} · ${p.titulo}`,
                             onConfirmar: () => {
-                              set_preguntas((prev) => prev.filter((item) => item.id !== p.id));
+                              set_preguntas((prev) =>
+                                prev
+                                  .filter((item) => item.id !== p.id)
+                                  .map((item, idx) => ({ ...item, numero: idx + 1 }))
+                              );
+                              set_cambios_catalogo_pendientes(true);
                             },
                             mensaje_exito: `Pregunta #${p.numero} eliminada del instrumento`,
                           });
@@ -1543,7 +1863,7 @@ export function EvaluacionSocioeconomicaVista() {
                             }`}
                           >
                             <span
-                              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold ${
+                              className={`min-w-6 px-1.5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold ${
                                 esta_seleccionada
                                   ? "bg-[#FFB600] text-[#035683]"
                                   : "bg-white text-slate-600 border border-[#E5E7EB]"
@@ -1579,8 +1899,8 @@ export function EvaluacionSocioeconomicaVista() {
                 texto_revisar="Revisar Respuestas"
                 titulo_revisar="Revisar el cuestionario socioeconómico completo"
                 alRevisar={() => set_modal_bienestar_abierto(true)}
-                texto_pendiente="Enviar Evaluación (26P)"
-                titulo_pendiente="Remitir las 26 respuestas a Trabajo Social"
+                texto_pendiente={`Enviar Evaluación (${total_preguntas}P)`}
+                titulo_pendiente={`Remitir las ${total_preguntas} respuestas a Trabajo Social`}
                 icono_pendiente="enviar"
                 alEjecutarPendiente={manejarEnviarAutollenadoBecario}
                 texto_completado="Enviado a Revisión"
@@ -1763,7 +2083,7 @@ export function EvaluacionSocioeconomicaVista() {
                             Sin respuesta registrada aún por el becario.
                           </p>
                         )}
-                        <div className="flex items-center gap-1.5 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                           {p.opciones.map((op) => (
                             <button
                               key={op.inciso}
@@ -1802,42 +2122,65 @@ export function EvaluacionSocioeconomicaVista() {
               </div>
             </DialogBody>
 
-            <DialogFooter className="shrink-0 p-4 px-6 border-t border-[#E5E7EB] bg-[#F8FAFC]/90 mt-auto flex flex-wrap sm:justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => set_modal_revision_abierto(false)}
-                className="h-9 px-4 text-xs font-bold rounded-xl border-[#E5E7EB]"
-              >
-                Cerrar
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={guardando_revision_modal}
-                onClick={() => guardarRevisionModal(false)}
-                className="h-9 px-4 border-[#035683] text-[#035683] hover:bg-[#035683]/5 font-bold rounded-xl text-xs gap-1.5"
-              >
-                <Save className="w-3.5 h-3.5 text-[#00ABBD]" />
-                Guardar Revisión
-              </Button>
-              <BotonesAccionEvaluacion
-                tamano="md"
-                mostrar_revisar={false}
-                estado={
-                  (becario_en_revision.convalidado || becario_en_revision.estado === "aprobado") &&
-                  Number((parseFloat(puntaje_revision_input) || 0).toFixed(1)) ===
-                    Number(becario_en_revision.puntaje_20.toFixed(1))
-                    ? "completado"
-                    : "pendiente"
-                }
-                texto_pendiente="Aprobar y Convalidar Evaluación"
-                alEjecutarPendiente={() => guardarRevisionModal(true)}
-                texto_completado="Aprobado"
-                titulo_completado="Evaluación convalidada — clic para actualizar aprobación"
-                alHacerClicCompletado={() => guardarRevisionModal(true)}
-                cargando={guardando_revision_modal}
-              />
+            <DialogFooter className="shrink-0 p-4 px-6 border-t border-[#E5E7EB] bg-[#F8FAFC]/90 mt-auto flex flex-wrap sm:justify-between items-center gap-2">
+              <div>
+                {(becario_en_revision.respuestas_completadas > 0 ||
+                  becario_en_revision.puntaje_20 > 0 ||
+                  becario_en_revision.convalidado ||
+                  becario_en_revision.estado !== "pendiente") && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={eliminando_becario_id === becario_en_revision.id}
+                    onClick={() => eliminarEvaluacionBecario(becario_en_revision, true)}
+                    className="h-9 px-3.5 border-rose-300 text-rose-700 hover:bg-rose-50 font-bold rounded-xl text-xs gap-1.5"
+                  >
+                    {eliminando_becario_id === becario_en_revision.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                    )}
+                    Eliminar y Permitir Reintento
+                  </Button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => set_modal_revision_abierto(false)}
+                  className="h-9 px-4 text-xs font-bold rounded-xl border-[#E5E7EB]"
+                >
+                  Cerrar
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={guardando_revision_modal}
+                  onClick={() => guardarRevisionModal(false)}
+                  className="h-9 px-4 border-[#035683] text-[#035683] hover:bg-[#035683]/5 font-bold rounded-xl text-xs gap-1.5"
+                >
+                  <Save className="w-3.5 h-3.5 text-[#00ABBD]" />
+                  Guardar Revisión
+                </Button>
+                <BotonesAccionEvaluacion
+                  tamano="md"
+                  mostrar_revisar={false}
+                  estado={
+                    (becario_en_revision.convalidado || becario_en_revision.estado === "aprobado") &&
+                    Number((parseFloat(puntaje_revision_input) || 0).toFixed(1)) ===
+                      Number(becario_en_revision.puntaje_20.toFixed(1))
+                      ? "completado"
+                      : "pendiente"
+                  }
+                  texto_pendiente="Aprobar y Convalidar Evaluación"
+                  alEjecutarPendiente={() => guardarRevisionModal(true)}
+                  texto_completado="Aprobado"
+                  titulo_completado="Evaluación convalidada — clic para actualizar aprobación"
+                  alHacerClicCompletado={() => guardarRevisionModal(true)}
+                  cargando={guardando_revision_modal}
+                />
+              </div>
             </DialogFooter>
           </DialogContent>
         </Dialog>

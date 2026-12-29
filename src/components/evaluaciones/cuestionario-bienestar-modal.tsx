@@ -41,6 +41,12 @@ import {
   PREGUNTAS_BIENESTAR_INICIALES,
 } from "./evaluaciones-datos-semestre";
 import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
+import { clienteApi } from "@/lib/cliente-api";
+import {
+  obtenerLetraInciso,
+  normalizarIncisoAlfabetico,
+  reindexarOpcionesInciso,
+} from "@/lib/incisos-bienestar";
 
 interface CuestionarioBienestarModalProps {
   abierto: boolean;
@@ -62,7 +68,7 @@ export function CuestionarioBienestarModal({
 
   const [pestaña_activa, set_pestaña_activa] = useState<"cuestionario" | "configuracion">("cuestionario");
   const [preguntas, set_preguntas] = useState<PreguntaBienestar[]>(PREGUNTAS_BIENESTAR_INICIALES);
-  const [respuestas_seleccionadas, set_respuestas_seleccionadas] = useState<Record<number, "A" | "B" | "C" | "D">>({});
+  const [respuestas_seleccionadas, set_respuestas_seleccionadas] = useState<Record<number, string>>({});
   const [guardando, set_guardando] = useState<boolean>(false);
   const [hay_respuestas_modificadas, set_hay_respuestas_modificadas] = useState<boolean>(false);
   const [hay_configuracion_modificada, set_hay_configuracion_modificada] = useState<boolean>(false);
@@ -77,24 +83,65 @@ export function CuestionarioBienestarModal({
   const [id_pregunta_editando, set_id_pregunta_editando] = useState<number | null>(null);
   const [texto_pregunta_editando, set_texto_pregunta_editando] = useState<string>("");
   const [titulo_pregunta_editando, set_titulo_pregunta_editando] = useState<string>("");
+  const [opciones_pregunta_editando, set_opciones_pregunta_editando] = useState<OpcionBienestar[]>([]);
 
-  // Cargar preguntas guardadas en localStorage si existen
+  // Cargar preguntas desde servidor (con respaldo en localStorage)
   useEffect(() => {
-    try {
-      const guardado = localStorage.getItem("bumand_cuestionario_bienestar_preguntas");
-      if (guardado) {
-        const parsed = JSON.parse(guardado);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          set_preguntas(parsed);
+    let cancelado = false;
+    const cargar = async () => {
+      try {
+        const res = await clienteApi.get<unknown>("/evaluaciones/cuestionario-bienestar");
+        if (!cancelado && Array.isArray(res) && res.length > 0) {
+          const mapeadas: PreguntaBienestar[] = res.map((item: any, idx: number) => ({
+            id: Number(item.id) || idx + 1,
+            numero: Number(item.numero_orden ?? item.numero ?? idx + 1) || idx + 1,
+            titulo: String(item.titulo || `Indicador ${idx + 1}`),
+            enunciado: String(item.enunciado || item.pregunta || ""),
+            opciones: (Array.isArray(item.opciones) ? item.opciones : []).map(
+              (op: any, op_idx: number) => ({
+                inciso:
+                  normalizarIncisoAlfabetico(op?.inciso ?? op?.letra) ||
+                  obtenerLetraInciso(op_idx),
+                texto: String(op?.texto ?? op?.descripcion ?? ""),
+                puntaje: Number(op?.puntaje ?? 0) || 0,
+                color_semaforo:
+                  op?.color_semaforo === "verde" ||
+                  op?.color_semaforo === "amarillo" ||
+                  op?.color_semaforo === "rojo"
+                    ? op.color_semaforo
+                    : op?.semaforo === "verde" ||
+                      op?.semaforo === "amarillo" ||
+                      op?.semaforo === "rojo"
+                    ? op.semaforo
+                    : "amarillo",
+              })
+            ),
+          }));
+          set_preguntas(mapeadas);
+          return;
         }
+      } catch {
+        // Usar caché local si el servidor no responde
       }
-    } catch (_e) {
-      // Usar preguntas iniciales por defecto
-    }
+      try {
+        const guardado = localStorage.getItem("bumand_cuestionario_bienestar_preguntas");
+        if (!cancelado && guardado) {
+          const parsed = JSON.parse(guardado);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            set_preguntas(parsed);
+          }
+        }
+      } catch {
+        // Usar preguntas iniciales por defecto
+      }
+    };
+    cargar();
+    return () => {
+      cancelado = true;
+    };
+  }, [abierto]);
 
-  }, []);
-
-  const seleccionarOpcion = (numero_pregunta: number, inciso: "A" | "B" | "C" | "D") => {
+  const seleccionarOpcion = (numero_pregunta: number, inciso: string) => {
     set_hay_respuestas_modificadas(true);
     set_respuestas_seleccionadas((prev) => ({
       ...prev,
@@ -182,13 +229,22 @@ export function CuestionarioBienestarModal({
   // Manejar guardado de configuración institucional
   const manejarGuardarConfiguracion = async () => {
     try {
+      const payload = preguntas.map((p, idx) => ({
+        id: Number.isInteger(p.id) && p.id > 0 && p.id <= 2147483647 ? p.id : undefined,
+        numero_orden: idx + 1,
+        titulo: p.titulo,
+        enunciado: p.enunciado,
+        categoria: "Bienestar General",
+        activa: true,
+        opciones: reindexarOpcionesInciso(p.opciones).map((o) => ({
+          inciso: o.inciso,
+          texto: o.texto,
+          puntaje: o.puntaje,
+          semaforo: o.color_semaforo,
+        })),
+      }));
+      await clienteApi.put("/evaluaciones/cuestionario-bienestar", { preguntas: payload });
       localStorage.setItem("bumand_cuestionario_bienestar_preguntas", JSON.stringify(preguntas));
-      const url_base = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:3002").replace(/\/+$/, "");
-      await fetch(`${url_base}/evaluaciones/cuestionario-bienestar`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preguntas }),
-      }).catch(() => {});
 
       set_hay_configuracion_modificada(false);
       toast.success("Catálogo de preguntas actualizado institucionalmente", {
@@ -204,10 +260,37 @@ export function CuestionarioBienestarModal({
     set_id_pregunta_editando(p.id);
     set_titulo_pregunta_editando(p.titulo);
     set_texto_pregunta_editando(p.enunciado);
+    set_opciones_pregunta_editando(reindexarOpcionesInciso(p.opciones.map((o) => ({ ...o }))));
+  };
+
+  const manejarAnadirOpcionModal = () => {
+    set_opciones_pregunta_editando((prev) => [
+      ...prev,
+      {
+        inciso: obtenerLetraInciso(prev.length),
+        texto: "",
+        puntaje: 0.5,
+        color_semaforo: "amarillo",
+      },
+    ]);
+  };
+
+  const manejarEliminarOpcionModal = (indice: number) => {
+    set_opciones_pregunta_editando((prev) => {
+      if (prev.length <= 1) return prev;
+      return reindexarOpcionesInciso(prev.filter((_, i) => i !== indice));
+    });
   };
 
   const manejarConfirmarEdicionPregunta = () => {
     if (!id_pregunta_editando) return;
+    const opciones_limpias = reindexarOpcionesInciso(
+      opciones_pregunta_editando.map((op) => ({
+        ...op,
+        texto: op.texto.trim() || `Opción ${op.inciso}`,
+        puntaje: Number.isFinite(Number(op.puntaje)) ? Math.max(Number(op.puntaje), 0) : 0,
+      }))
+    );
     set_preguntas((prev) =>
       prev.map((item) =>
         item.id === id_pregunta_editando
@@ -215,6 +298,7 @@ export function CuestionarioBienestarModal({
               ...item,
               titulo: titulo_pregunta_editando.trim() || item.titulo,
               enunciado: texto_pregunta_editando.trim() || item.enunciado,
+              opciones: opciones_limpias,
             }
           : item
       )
@@ -270,7 +354,7 @@ export function CuestionarioBienestarModal({
                   Cuestionario de Bienestar Personal, Social y Universitario
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
-                  {nombre_becario} · 26 Preguntas Oficiales (Sujeto a modificación de la institución)
+                  {nombre_becario} · {preguntas.length} Preguntas Oficiales (Sujeto a modificación de la institución)
                 </DialogDescription>
               </div>
             </div>
@@ -292,7 +376,7 @@ export function CuestionarioBienestarModal({
             <TabsList className="bg-slate-100 p-1 rounded-xl">
               <TabsTrigger value="cuestionario" className="text-xs font-bold rounded-lg px-4">
                 <Eye className="w-3.5 h-3.5 mr-1.5" />
-                Respuestas del Becario (26 Preguntas)
+                Respuestas del Becario ({preguntas.length} Preguntas)
               </TabsTrigger>
               {es_admin && (
                 <TabsTrigger value="configuracion" className="text-xs font-bold rounded-lg px-4 text-[#035683]">
@@ -358,7 +442,7 @@ export function CuestionarioBienestarModal({
                             >
                               <div className="flex items-start gap-2">
                                 <span
-                                  className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold ${
+                                  className={`min-w-6 px-1.5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold ${
                                     esta_seleccionada
                                       ? "bg-[#00ABBD] text-[#035683]"
                                       : "bg-slate-100 text-slate-400 border border-[#E5E7EB]"
@@ -427,6 +511,79 @@ export function CuestionarioBienestarModal({
                         onChange={(e) => set_texto_pregunta_editando(e.target.value)}
                         className="h-8 text-xs"
                       />
+                    </div>
+                  </div>
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-xs font-semibold text-[#035683]">
+                        Opciones ({opciones_pregunta_editando.length})
+                      </Label>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={manejarAnadirOpcionModal}
+                        className="h-7 px-2.5 text-[11px] font-bold border-[#00ABBD] text-[#035683] rounded-lg"
+                      >
+                        <PlusCircle className="w-3 h-3 mr-1 text-[#00ABBD]" />
+                        Añadir Opción ({obtenerLetraInciso(opciones_pregunta_editando.length)})
+                      </Button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                      {opciones_pregunta_editando.map((op, idx) => (
+                        <div
+                          key={`${op.inciso}-${idx}`}
+                          className="p-2 rounded-lg border border-[#E5E7EB] bg-slate-50 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <Badge className="bg-[#035683] text-white font-mono text-[10px] px-2">
+                              {op.inciso}
+                            </Badge>
+                            <div className="flex items-center gap-1">
+                              <Input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                max="10"
+                                value={op.puntaje}
+                                onChange={(e) =>
+                                  set_opciones_pregunta_editando((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx
+                                        ? { ...item, puntaje: parseFloat(e.target.value) || 0 }
+                                        : item
+                                    )
+                                  )
+                                }
+                                className="w-16 h-6 text-[11px] font-mono text-center bg-white"
+                              />
+                              {opciones_pregunta_editando.length > 1 && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => manejarEliminarOpcionModal(idx)}
+                                  className="h-6 w-6 p-0 text-rose-600 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                          <Input
+                            value={op.texto}
+                            placeholder={`Texto opción ${op.inciso}...`}
+                            onChange={(e) =>
+                              set_opciones_pregunta_editando((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, texto: e.target.value } : item
+                                )
+                              )
+                            }
+                            className="h-7 text-xs bg-white"
+                          />
+                        </div>
+                      ))}
                     </div>
                   </div>
                   <div className="flex justify-end gap-2 pt-2">

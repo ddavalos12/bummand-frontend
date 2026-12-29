@@ -44,7 +44,7 @@ export interface EvaluacionMentorRegistro {
 }
 
 export interface OpcionBienestar {
-  inciso: "A" | "B" | "C" | "D";
+  inciso: string;
   texto: string;
   puntaje: number;
   color_semaforo: "verde" | "amarillo" | "rojo";
