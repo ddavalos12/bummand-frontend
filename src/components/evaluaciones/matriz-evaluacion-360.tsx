@@ -909,28 +909,9 @@ export function MatrizEvaluacion360() {
         nombre_becario={
           es_mentor && becario_referencia_mentor
             ? becario_referencia_mentor.nombre
-            : "María Catunta Laime"
+            : "Becario"
         }
-        unidad_agencia_inicial="Jefatura de Planificación, Control y Presupuesto"
-        evaluacion_inicial={{
-          mentor_nombre: "Mildrette Rojas Soliz",
-          unidad_agencia: "Jefatura de Planificación, Control y Presupuesto",
-          semestre_gestion: "Semestre II · 2026",
-          fecha: "2026-10-26",
-          calificaciones_1_18: {
-            1: 10, 2: 10, 3: 10, 4: 10, 5: 10, 6: 10, 7: 10, 8: 9, 9: 10,
-            10: 10, 11: 10, 12: 10, 13: 10, 14: 9, 15: 9, 16: 9, 17: 10, 18: 10
-          },
-          respuestas_abiertas: {
-            19: "Excelente apoyo muy agradecida, alta disposición de servicio.",
-            20: "En todas las tareas de digitalización y análisis cumplió con lo encomendado.",
-            21: "Que exista la opción de apoyo en periodos de vacaciones universitarias."
-          },
-          puntajes_abiertos: { 19: 3.33, 20: 3.33, 21: 3.34 },
-          nota_final_20: 19.8,
-          codigo_verificacion: "748920",
-          identidad_verificada: true,
-        }}
+        unidad_agencia_inicial="Oficina Central Diaconía IFD - El Alto"
         modalidad_llenado="perfil_supervisor"
         alGuardarExito={manejarMentorGuardado}
       />

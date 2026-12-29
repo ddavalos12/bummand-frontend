@@ -173,7 +173,7 @@ export function FormularioMentorContenido({
   // Carga reactiva de datos si se abre para edición o en página directa
   useEffect(() => {
     if (abierto) {
-      if (evaluacion_inicial) {
+      if (evaluacion_inicial && (solo_lectura || estado_actual !== "pendiente")) {
         set_mentor_nombre(
           evaluacion_inicial.nombre_mentor ||
             evaluacion_inicial.mentor_nombre ||
@@ -214,7 +214,7 @@ export function FormularioMentorContenido({
       set_mostrar_faltantes(false);
       set_hay_modificaciones(false);
     }
-  }, [abierto, evaluacion_inicial, unidad_agencia_inicial, nombre_mentor_inicial, acceso_autorizado, usuario]);
+  }, [abierto, evaluacion_inicial, solo_lectura, estado_actual, unidad_agencia_inicial, nombre_mentor_inicial, acceso_autorizado, usuario]);
 
   const asignarNotaPregunta = (numero: number, valor: number) => {
     set_hay_modificaciones(true);
@@ -689,18 +689,14 @@ export function FormularioMentorContenido({
                         )}
                       </p>
 
-                      {!sin_responder ? (
-                        <Badge className="bg-[#035683]/10 text-[#035683] border border-[#035683]/25 font-mono text-[10px] font-bold shrink-0">
-                          {calif} / 10
-                        </Badge>
-                      ) : marcar_error ? (
+                      {marcar_error && (
                         <Badge
                           variant="outline"
                           className="border-rose-300 bg-rose-50 text-rose-700 text-[10px] font-bold shrink-0"
                         >
                           Pendiente
                         </Badge>
-                      ) : null}
+                      )}
                     </div>
 
                     {/* Escala horizontal contigua estilo encuesta (1 al 10, sin selección inicial) */}
