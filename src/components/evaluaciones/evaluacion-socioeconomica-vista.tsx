@@ -529,41 +529,54 @@ export function EvaluacionSocioeconomicaVista() {
     }
   };
 
-  const aprobarDirectamenteBecario = async (becario: RegistroSocioeconomicoBecario) => {
+  const aprobarDirectamenteBecario = (becario: RegistroSocioeconomicoBecario) => {
     const id_destino = becario.becario_id || becario.id;
-    set_aprobando_becario_id(becario.id);
-    try {
-      await clienteApi.patch(`/evaluaciones/socioeconomica/${id_destino}/aprobar`, {
-        becario_id: id_destino,
-        puntaje_sobre_20: becario.puntaje_20,
-        semaforo: becario.semaforo,
-        observaciones:
-          becario.observaciones || "Evaluación socioeconómica aprobada y convalidada por Administración.",
-        convalidado: true,
-      });
+    confirmarAccionInstitucional({
+      titulo: "¿Confirmar aprobación socioeconómica?",
+      descripcion: `Está por aprobar y convalidar la Evaluación Socioeconómica de ${becario.nombre_completo} (${becario.puntaje_20.toFixed(1)} / 20 pts, ${becario.respuestas_completadas}/${becario.total_preguntas} respuestas).${
+        becario.respuestas_completadas === 0
+          ? " Atención: el becario aún figura con 0 respuestas registradas."
+          : ""
+      }`,
+      texto_confirmar: "Sí, aprobar y convalidar",
+      texto_cancelar: "Cancelar",
+      tipo: becario.respuestas_completadas === 0 ? "advertencia" : "primario",
+      onConfirmar: async () => {
+        set_aprobando_becario_id(becario.id);
+        try {
+          await clienteApi.patch(`/evaluaciones/socioeconomica/${id_destino}/aprobar`, {
+            becario_id: id_destino,
+            puntaje_sobre_20: becario.puntaje_20,
+            semaforo: becario.semaforo,
+            observaciones:
+              becario.observaciones || "Evaluación socioeconómica aprobada y convalidada por Administración.",
+            convalidado: true,
+          });
 
-      set_nomina_becarios((prev) =>
-        prev.map((item) =>
-          item.id === becario.id
-            ? {
-                ...item,
-                estado: "aprobado",
-                convalidado: true,
-                observaciones:
-                  item.observaciones || "Evaluación socioeconómica aprobada y convalidada por Administración.",
-              }
-            : item
-        )
-      );
+          set_nomina_becarios((prev) =>
+            prev.map((item) =>
+              item.id === becario.id
+                ? {
+                    ...item,
+                    estado: "aprobado",
+                    convalidado: true,
+                    observaciones:
+                      item.observaciones || "Evaluación socioeconómica aprobada y convalidada por Administración.",
+                  }
+                : item
+            )
+          );
 
-      toast.success("Evaluación Socioeconómica Aprobada", {
-        description: `Se convalidó la calificación de ${becario.nombre_completo} (${becario.puntaje_20.toFixed(1)} / 20 pts).`,
-      });
-    } catch {
-      toast.error("No se pudo aprobar la evaluación socioeconómica en el servidor.");
-    } finally {
-      set_aprobando_becario_id(null);
-    }
+          toast.success("Evaluación Socioeconómica Aprobada", {
+            description: `Se convalidó la calificación de ${becario.nombre_completo} (${becario.puntaje_20.toFixed(1)} / 20 pts).`,
+          });
+        } catch {
+          toast.error("No se pudo aprobar la evaluación socioeconómica en el servidor.");
+        } finally {
+          set_aprobando_becario_id(null);
+        }
+      },
+    });
   };
 
   const eliminarEvaluacionBecario = (

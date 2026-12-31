@@ -149,8 +149,10 @@ export function SeleccionadorFecha({
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0 z-50 bg-white shadow-xl rounded-2xl border border-[#E5E7EB]" align="start">
         <Calendar
+          key={fecha_activa ? formatearFechaAString(fecha_activa) : "sin-fecha"}
           mode="single"
           selected={fecha_activa}
+          defaultMonth={fecha_activa}
           onSelect={manejarSeleccion}
           locale={es}
           className="rounded-2xl"

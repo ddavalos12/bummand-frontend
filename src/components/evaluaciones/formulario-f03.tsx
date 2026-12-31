@@ -54,6 +54,7 @@ import {
   subirDocumentoFirmadoF03,
 } from "@/servicios/evaluaciones.servicio";
 import { BotonesAccionEvaluacion } from "./botones-accion-evaluacion";
+import { useConfirmacionDialogo } from "@/hooks/useConfirmacionDialogo";
 
 import {
   ModalVisorArchivoEstandar,
@@ -159,6 +160,11 @@ export function FormularioF03({
     "documento_firmado" | "reiniciar_f03" | null
   >(null);
   const [eliminando_f03, set_eliminando_f03] = useState(false);
+  const [revirtiendo_aprobacion, set_revirtiendo_aprobacion] = useState(false);
+  const {
+    confirmarAccionInstitucional,
+    DialogoConfirmacionInstitucional,
+  } = useConfirmacionDialogo();
   const [periodo_id_remoto, set_periodo_id_remoto] = useState<number | undefined>(periodo_id);
   const [tiene_registro_f03_remoto, set_tiene_registro_f03_remoto] = useState<boolean>(
     Boolean(
@@ -1851,6 +1857,65 @@ export function FormularioF03({
             </Button>
           )}
 
+          {puede_calificar && modo_revision_admin && esta_convalidado_f03 && becario_id && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={guardando || cargando_pdf || observando_f03 || eliminando_f03 || revirtiendo_aprobacion}
+              onClick={() => {
+                const query_periodo = periodo_id_remoto ? `?periodo_id=${periodo_id_remoto}` : "";
+                confirmarAccionInstitucional({
+                  titulo: "¿Revertir aprobación del Formulario F-03?",
+                  descripcion: `Se revertirá la aprobación de ${becario_nombre || nombre_becario_inicial || "este becario"} y volverá a estado 'En Revisión'. Las respuestas 1–13 y el PDF firmado se conservarán intactos.`,
+                  texto_confirmar: "Sí, revertir aprobación",
+                  texto_cancelar: "Cancelar",
+                  tipo: "advertencia",
+                  onConfirmar: async () => {
+                    set_revirtiendo_aprobacion(true);
+                    try {
+                      await clienteApi.patch(
+                        `/evaluaciones/f03/becario/${becario_id}/revertir-aprobacion${query_periodo}`,
+                        {}
+                      );
+                      set_estado_remoto("en_revision_administracion");
+                      toast.success("Aprobación del Formulario F-03 revertida", {
+                        description: "El formulario volvió a estado En Revisión (se conservaron las respuestas y el PDF).",
+                      });
+                      alGuardar?.({
+                        becario_id,
+                        puntaje: 0,
+                        estado: "en_revision_administracion",
+                        convalidado: false,
+                        pastor_nombre: pastor_nombre || "",
+                        pastor_celular: pastor_celular || "",
+                        iglesia_nombre: iglesia_nombre || "",
+                        campos_formulario: { convalidado: false },
+                      });
+                    } catch (error) {
+                      const detalle =
+                        (error as { mensaje?: string; message?: string })?.mensaje ||
+                        (error as { mensaje?: string; message?: string })?.message ||
+                        "No se pudo revertir la aprobación del Formulario F-03.";
+                      toast.error("Error al revertir aprobación", { description: detalle });
+                      throw error;
+                    } finally {
+                      set_revirtiendo_aprobacion(false);
+                    }
+                  },
+                });
+              }}
+              className="h-9 sm:h-10 px-3.5 sm:px-4 border-amber-300 text-amber-800 bg-amber-50/70 hover:bg-amber-100 font-bold rounded-xl text-xs gap-1.5 cursor-pointer whitespace-nowrap"
+              title="Revertir la aprobación/convalidación sin eliminar respuestas ni el documento firmado"
+            >
+              {revirtiendo_aprobacion ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700 shrink-0" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              )}
+              <span>Revertir Aprobación</span>
+            </Button>
+          )}
+
           {puede_calificar && modo_revision_admin && (
             <Button
               type="button"
@@ -1897,6 +1962,26 @@ export function FormularioF03({
               estado_efectivo !== "observado" &&
               estado_efectivo !== "observada";
 
+            const solicitarConfirmacionAprobacion = () => {
+              const nota_num = Number(puntaje_f03) || 0;
+              confirmarAccionInstitucional({
+                titulo: "¿Confirmar aprobación y convalidación del Formulario F-03?",
+                descripcion: `Se convalidará oficialmente el Formulario F-03 de ${
+                  becario_nombre || nombre_becario_inicial || "este becario"
+                } con una calificación de ${nota_num.toFixed(1)} / 20 pts.${
+                  nota_num <= 0
+                    ? " Atención: la calificación seleccionada es 0.0 / 20 pts."
+                    : ""
+                }`,
+                texto_confirmar: "Sí, aprobar y convalidar",
+                texto_cancelar: "Cancelar",
+                tipo: nota_num <= 0 ? "advertencia" : "primario",
+                onConfirmar: async () => {
+                  await guardarEvaluacionF03(true);
+                },
+              });
+            };
+
             return (
               <BotonesAccionEvaluacion
                 tamano="md"
@@ -1904,10 +1989,10 @@ export function FormularioF03({
                 estado={mostrar_completado ? "completado" : "pendiente"}
                 texto_pendiente={guardando ? "Guardando..." : "Aprobar y Guardar F-03"}
                 titulo_pendiente="Convalidar y guardar calificación oficial del formulario F-03"
-                alEjecutarPendiente={() => guardarEvaluacionF03(true)}
+                alEjecutarPendiente={solicitarConfirmacionAprobacion}
                 texto_completado={guardando ? "Actualizando..." : "Aprobado"}
-                titulo_completado="F-03 convalidado — clic para confirmar calificación"
-                alHacerClicCompletado={() => guardarEvaluacionF03(true)}
+                titulo_completado="F-03 convalidado — clic para actualizar aprobación"
+                alHacerClicCompletado={solicitarConfirmacionAprobacion}
                 cargando={guardando}
               />
             );
@@ -1980,6 +2065,9 @@ export function FormularioF03({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Diálogo Institucional de Confirmación (Aprobar / Revertir) */}
+      {DialogoConfirmacionInstitucional}
     </Card>
   );
 }

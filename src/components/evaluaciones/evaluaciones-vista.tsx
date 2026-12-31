@@ -88,6 +88,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
+import { useConfirmacionDialogo } from "@/hooks/useConfirmacionDialogo";
 import {
   esAdministradorAutenticado,
   esMentorAutenticado,
@@ -575,6 +576,11 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
   const [cargando_nomina_f03, set_cargando_nomina_f03] = useState<boolean>(true);
   const [busqueda_f03, set_busqueda_f03] = useState<string>("");
   const [aprobando_f03_id, set_aprobando_f03_id] = useState<number | null>(null);
+  const [revirtiendo_f03_id, set_revirtiendo_f03_id] = useState<number | null>(null);
+  const {
+    confirmarAccionInstitucional,
+    DialogoConfirmacionInstitucional,
+  } = useConfirmacionDialogo();
   const [confirmacion_f03_tabla, set_confirmacion_f03_tabla] = useState<{
     modo: "documento_firmado" | "reiniciar_f03";
     item: BecarioF03Item;
@@ -673,7 +679,7 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
     }
   };
 
-  const aprobarDirectamenteF03 = async (item: BecarioF03Item) => {
+  const ejecutarAprobacionDirectaF03 = async (item: BecarioF03Item) => {
     set_aprobando_f03_id(item.becario_id);
     const puntaje_final = item.puntaje && item.puntaje > 0 ? Number(item.puntaje) : 0;
     const campos = item.campos_formulario || {};
@@ -715,6 +721,71 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
     } finally {
       set_aprobando_f03_id(null);
     }
+  };
+
+  const aprobarDirectamenteF03 = (item: BecarioF03Item) => {
+    const puntaje_final = item.puntaje && item.puntaje > 0 ? Number(item.puntaje) : 0;
+    const aviso_puntaje_cero =
+      puntaje_final <= 0
+        ? " Atención: la nota actual registrada es 0.0 / 20 pts. Si desea asignar una nota (15 o 20 pts), cancele y utilice primero el botón 'Revisar'."
+        : "";
+    confirmarAccionInstitucional({
+      titulo: "¿Confirmar aprobación del Formulario F-03?",
+      descripcion: `Está por aprobar y convalidar el Formulario F-03 de ${item.nombre} (C.I. ${item.ci}) con ${puntaje_final.toFixed(1)} / 20 pts.${aviso_puntaje_cero}`,
+      texto_confirmar: "Sí, aprobar y convalidar",
+      texto_cancelar: "Cancelar",
+      tipo: puntaje_final <= 0 ? "advertencia" : "primario",
+      onConfirmar: async () => {
+        await ejecutarAprobacionDirectaF03(item);
+      },
+    });
+  };
+
+  const revertirAprobacionF03 = (item: BecarioF03Item) => {
+    const query_periodo = item.periodo_id ? `?periodo_id=${item.periodo_id}` : "";
+    confirmarAccionInstitucional({
+      titulo: "¿Revertir aprobación del Formulario F-03?",
+      descripcion: `Se revertirá la aprobación/convalidación de ${item.nombre} (C.I. ${item.ci}) devolviendo el Formulario F-03 a estado 'En Revisión (Por Convalidar)'. Se conservarán intactas las 13 respuestas y el PDF firmado.`,
+      texto_confirmar: "Sí, revertir aprobación",
+      texto_cancelar: "Cancelar",
+      tipo: "advertencia",
+      onConfirmar: async () => {
+        set_revirtiendo_f03_id(item.becario_id);
+        try {
+          await clienteApi.patch(
+            `/evaluaciones/f03/becario/${item.becario_id}/revertir-aprobacion${query_periodo}`,
+            {}
+          );
+          set_nomina_f03((prev) =>
+            prev.map((b) =>
+              b.becario_id === item.becario_id
+                ? {
+                    ...b,
+                    estado: "en_revision_administracion",
+                    convalidado: false,
+                    puntaje: null,
+                    campos_formulario: { ...(b.campos_formulario || {}), convalidado: false },
+                  }
+                : b
+            )
+          );
+          await cargarNominaF03();
+          void cargarConsolidado();
+          toast.success("Aprobación F-03 revertida", {
+            description: `${item.nombre} volvió a estado En Revisión (se conservaron respuestas y PDF firmado).`,
+          });
+        } catch (error) {
+          const detalle =
+            (error as { mensaje?: string; message?: string })?.mensaje ||
+            (error as { mensaje?: string; message?: string })?.message ||
+            "No se pudo revertir la aprobación del Formulario F-03.";
+          toast.error("Error al revertir aprobación", { description: detalle });
+          throw error;
+        } finally {
+          set_revirtiendo_f03_id(null);
+        }
+      },
+    });
   };
 
   const confirmarEliminacionF03Tabla = async () => {
@@ -1479,6 +1550,25 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
                                 }}
                                 cargando={aprobando_f03_id === item.becario_id}
                               />
+
+                              {esta_convalidado && (es_admin || es_mentor) && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={revirtiendo_f03_id === item.becario_id}
+                                  onClick={() => revertirAprobacionF03(item)}
+                                  title="Revertir aprobación/convalidación para volver a revisar (conserva respuestas y PDF firmado)"
+                                  className="h-8 px-2.5 border-amber-300 text-amber-800 bg-amber-50/70 hover:bg-amber-100 rounded-full text-[11px] font-bold gap-1 cursor-pointer whitespace-nowrap"
+                                >
+                                  {revirtiendo_f03_id === item.becario_id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin text-amber-700 shrink-0" />
+                                  ) : (
+                                    <RotateCcw className="w-3 h-3 text-amber-700 shrink-0" />
+                                  )}
+                                  <span>Revertir</span>
+                                </Button>
+                              )}
 
                               {es_admin && tiene_documento_firmado && (
                                 <Button
@@ -2950,6 +3040,9 @@ export function EvaluacionesVista({ pestaña_inicial = "consolidado" }: Evaluaci
 
       {/* Visor Estándar Unificado de Archivos */}
       <ModalVisorArchivoEstandar {...visor_archivo.modal_props} />
+
+      {/* Diálogo Institucional de Confirmación (Aprobaciones y Reversiones) */}
+      {DialogoConfirmacionInstitucional}
     </div>
   );
 }

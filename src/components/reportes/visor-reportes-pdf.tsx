@@ -52,6 +52,7 @@ import { SelectorPlanillaDonacion } from "@/components/reportes/selector-planill
 import { usarAutenticacion } from "@/contextos/autenticacion-contexto";
 import { esAdministradorAutenticado } from "@/lib/filtro-mentor";
 import {
+  formatearMesInstitucional,
   generarMesesGestion,
   obtenerMesActualLaPaz,
   obtenerRangoMes,
@@ -108,11 +109,24 @@ export function VisorReportesPdf() {
   // Filtro Global de Rango de Fechas
   const [fecha_inicio_global, set_fecha_inicio_global] = useState<string>(inicio_actual);
   const [fecha_fin_global, set_fecha_fin_global] = useState<string>(fin_actual);
+  const [preset_rango_activo, set_preset_rango_activo] = useState<
+    "este_mes" | "mes_anterior" | "semestre" | "personalizado"
+  >("este_mes");
 
   // Estados para exportación individual por estudiante
   const [lista_becarios, set_lista_becarios] = useState<BecarioReporteItem[]>([]);
   const [estudiante_seleccionado_id, set_estudiante_seleccionado_id] = useState<number>(1);
   const [mes_individual, set_mes_individual] = useState<string>(mes_actual_iso);
+
+  const opciones_meses_visibles = opciones_meses.some((m) => m.valor === mes_individual)
+    ? opciones_meses
+    : [
+        ...opciones_meses,
+        {
+          valor: mes_individual,
+          etiqueta: formatearMesInstitucional(mes_individual, { marcar_actual: true }),
+        },
+      ].sort((a, b) => b.valor.localeCompare(a.valor));
 
   useEffect(() => {
     let cancelado = false;
@@ -176,6 +190,7 @@ export function VisorReportesPdf() {
       | "horas"
       | "refrigerios"
       | "f03"
+      | "f03_vacio"
       | "evento"
       | "recorridos_estudiante"
       | "asistencia_estudiante"
@@ -208,6 +223,7 @@ export function VisorReportesPdf() {
         if (endpoint.includes("evaluacion-semestral")) tipo_final = "evaluacion_semestral_ii";
         else if (endpoint.includes("corte-asistencia")) tipo_final = "horas";
         else if (endpoint.includes("refrigerios")) tipo_final = "refrigerios";
+        else if (endpoint.includes("formulario-f03-vacio")) tipo_final = "f03_vacio";
         else if (endpoint.includes("evaluacion/")) tipo_final = "f03";
         else if (endpoint.includes("evento/")) tipo_final = "evento";
         else if (endpoint.includes("recorridos-estudiante")) tipo_final = "recorridos_estudiante";
@@ -510,6 +526,7 @@ export function VisorReportesPdf() {
                   alCambiarString={(val) => {
                     set_fecha_inicio_global(val);
                     set_fecha_inicio_auditoria(val);
+                    set_preset_rango_activo("personalizado");
                   }}
                   className="h-9 w-36 text-xs bg-white border-slate-200 rounded-xl"
                 />
@@ -521,6 +538,7 @@ export function VisorReportesPdf() {
                   alCambiarString={(val) => {
                     set_fecha_fin_global(val);
                     set_fecha_fin_auditoria(val);
+                    set_preset_rango_activo("personalizado");
                   }}
                   className="h-9 w-36 text-xs bg-white border-slate-200 rounded-xl"
                 />
@@ -539,8 +557,16 @@ export function VisorReportesPdf() {
                     set_fecha_inicio_auditoria(rango_hoy.inicio);
                     set_fecha_fin_auditoria(rango_hoy.fin);
                     set_mes_individual(rango_hoy.mes_iso);
+                    set_preset_rango_activo("este_mes");
+                    toast.info("Periodo cambiado a mes actual", {
+                      description: `${formatearMesInstitucional(rango_hoy.mes_iso)} (${rango_hoy.inicio} al ${rango_hoy.fin}).`,
+                    });
                   }}
-                  className="h-8 px-2.5 text-[11px] font-semibold border-slate-200 bg-white hover:bg-slate-100 cursor-pointer"
+                  className={`h-8 px-2.5 text-[11px] font-semibold cursor-pointer ${
+                    preset_rango_activo === "este_mes"
+                      ? "border-[#035683] bg-[#035683] text-white hover:bg-[#035683]/90"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                  }`}
                 >
                   Este Mes
                 </Button>
@@ -549,14 +575,28 @@ export function VisorReportesPdf() {
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    const rango_anterior = obtenerRangoMesAnteriorLaPaz();
+                    const es_ciclo_mensual =
+                      /^\d{4}-\d{2}-25$/.test(fecha_inicio_global) &&
+                      /^\d{4}-\d{2}-24$/.test(fecha_fin_global);
+                    const mes_base = es_ciclo_mensual
+                      ? fecha_fin_global.slice(0, 7)
+                      : undefined;
+                    const rango_anterior = obtenerRangoMesAnteriorLaPaz(mes_base);
                     set_fecha_inicio_global(rango_anterior.inicio);
                     set_fecha_fin_global(rango_anterior.fin);
                     set_fecha_inicio_auditoria(rango_anterior.inicio);
                     set_fecha_fin_auditoria(rango_anterior.fin);
                     set_mes_individual(rango_anterior.mes_iso);
+                    set_preset_rango_activo("mes_anterior");
+                    toast.info("Periodo cambiado al mes anterior", {
+                      description: `${formatearMesInstitucional(rango_anterior.mes_iso)} (${rango_anterior.inicio} al ${rango_anterior.fin}).`,
+                    });
                   }}
-                  className="h-8 px-2.5 text-[11px] font-semibold border-slate-200 bg-white hover:bg-slate-100 cursor-pointer"
+                  className={`h-8 px-2.5 text-[11px] font-semibold cursor-pointer ${
+                    preset_rango_activo === "mes_anterior"
+                      ? "border-[#035683] bg-[#035683] text-white hover:bg-[#035683]/90"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                  }`}
                 >
                   Mes Anterior
                 </Button>
@@ -569,8 +609,16 @@ export function VisorReportesPdf() {
                     set_fecha_fin_global(rango_semestre.fin);
                     set_fecha_inicio_auditoria(rango_semestre.inicio);
                     set_fecha_fin_auditoria(rango_semestre.fin);
+                    set_preset_rango_activo("semestre");
+                    toast.info(`Periodo cambiado a ${rango_semestre.etiqueta}`, {
+                      description: `Del ${rango_semestre.inicio} al ${rango_semestre.fin}.`,
+                    });
                   }}
-                  className="h-8 px-2.5 text-[11px] font-semibold border-[#00ABBD]/40 bg-[#00ABBD]/5 text-[#035683] hover:bg-[#00ABBD]/15 cursor-pointer"
+                  className={`h-8 px-2.5 text-[11px] font-semibold cursor-pointer ${
+                    preset_rango_activo === "semestre"
+                      ? "border-[#035683] bg-[#035683] text-white hover:bg-[#035683]/90"
+                      : "border-[#00ABBD]/40 bg-[#00ABBD]/5 text-[#035683] hover:bg-[#00ABBD]/15"
+                  }`}
                 >
                   {rango_semestre.etiqueta}
                 </Button>
@@ -860,9 +908,10 @@ export function VisorReportesPdf() {
               onClick={() =>
                 descargarReportePuppeteer(
                   "horas",
-                  "/pdf/corte-asistencia?tipo=todas",
-                  "Corte_Oficial_Horas_Practicas.pdf",
-                  "horas"
+                  `/pdf/corte-asistencia?tipo=todas&fecha_inicio=${fecha_inicio_global}&fecha_fin=${fecha_fin_global}`,
+                  `Corte_Oficial_Horas_Practicas_${fecha_inicio_global}_al_${fecha_fin_global}.pdf`,
+                  "horas",
+                  { fecha_inicio: fecha_inicio_global, fecha_fin: fecha_fin_global }
                 )
               }
               variant="outline"
@@ -882,9 +931,10 @@ export function VisorReportesPdf() {
               onClick={() =>
                 descargarReportePuppeteer(
                   "refrigerios",
-                  "/pdf/refrigerios",
-                  "Reporte_Oficial_Refrigerios.pdf",
-                  "refrigerios"
+                  `/pdf/refrigerios?fecha_inicio=${fecha_inicio_global}&fecha_fin=${fecha_fin_global}`,
+                  `Reporte_Oficial_Refrigerios_${fecha_inicio_global}_al_${fecha_fin_global}.pdf`,
+                  "refrigerios",
+                  { fecha_inicio: fecha_inicio_global, fecha_fin: fecha_fin_global }
                 )
               }
               variant="outline"
@@ -898,19 +948,19 @@ export function VisorReportesPdf() {
               <span>Refrigerios (100% Devolución)</span>
             </Button>
 
-            {/* Botón 4: Formulario F-03 */}
+            {/* Botón 4: Formulario F-03 (Plantilla en blanco sin datos) */}
             <Button
               disabled={descargando_id !== null}
               onClick={() =>
                 descargarReportePuppeteer(
                   "f03",
-                  "/pdf/evaluacion/1",
-                  "Formulario_F03_Pastoral.pdf",
-                  "f03",
-                  { becario_id: 1 }
+                  "/pdf/formulario-f03-vacio",
+                  "Formulario_F03_Pastoral_En_Blanco.pdf",
+                  "f03_vacio"
                 )
               }
               variant="outline"
+              title="Descargar Formulario F-03 en blanco (sin datos) listo para imprimir y llenar manualmente"
               className="h-11 border-slate-300 text-[#035683] font-bold text-xs rounded-xl flex items-center gap-2 justify-center hover:bg-slate-50 cursor-pointer"
             >
               {descargando_id === "f03" ? (
@@ -1008,7 +1058,7 @@ export function VisorReportesPdf() {
                   <SelectValue placeholder="Mes" />
                 </SelectTrigger>
                 <SelectContent className="bg-white border-[#E5E7EB]">
-                  {opciones_meses.map((op) => (
+                  {opciones_meses_visibles.map((op) => (
                     <SelectItem key={op.valor} value={op.valor}>
                       {op.etiqueta}
                     </SelectItem>

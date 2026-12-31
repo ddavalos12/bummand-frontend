@@ -10,6 +10,7 @@ import {
   obtenerPeriodoCorteDesdeComponentes,
   obtenerPeriodoCorteDesdeFechaIso,
   obtenerRangoMes,
+  obtenerRangoMesAnteriorLaPaz,
   obtenerTextoAperturaPeriodo24,
 } from "./fechas-institucionales.ts";
 
@@ -89,5 +90,21 @@ describe("Utilidades de fechas institucionales y corte bancario día 25 (25..24)
     assert.equal(esPeriodoHabilitadoEnvio24LaPaz("Diciembre 2026", false), true);
     assert.equal(esPeriodoHabilitadoEnvio24LaPaz("Enero 2027", false), false);
     assert.equal(esPeriodoHabilitadoEnvio24LaPaz("Enero 2027", true), true);
+  });
+
+  it("retrocede correctamente mes por mes con obtenerRangoMesAnteriorLaPaz cruzando 2027 -> 2026", () => {
+    const dic_2026 = obtenerRangoMesAnteriorLaPaz("2027-01");
+    assert.deepEqual(dic_2026, {
+      mes_iso: "2026-12",
+      inicio: "2026-11-25",
+      fin: "2026-12-24",
+    });
+
+    const nov_2026 = obtenerRangoMesAnteriorLaPaz(dic_2026.mes_iso);
+    assert.deepEqual(nov_2026, {
+      mes_iso: "2026-11",
+      inicio: "2026-10-25",
+      fin: "2026-11-24",
+    });
   });
 });

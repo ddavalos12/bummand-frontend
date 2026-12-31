@@ -992,6 +992,133 @@ export interface DatosFormularioF03PdfCliente {
   reactivos?: Array<[string, string, string, string]>;
 }
 
+export function generarPdfFormularioF03Vacio(): Blob {
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+
+  agregarMembreteInstitucional(
+    doc,
+    "FORMULARIO F-03: EVALUACIÓN PASTORAL DEL BECARIO",
+    "Plantilla Oficial en Blanco · Programa de Becas BUMAN-D (Módulo 01)"
+  );
+
+  doc.setFillColor(...COLOR_GRIS_FONDO);
+  doc.roundedRect(14, 36, 182, 36, 2, 2, "F");
+  doc.setDrawColor(...COLOR_PRIMARIO);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(14, 36, 182, 36, 2, 2, "D");
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text("I. DATOS DEL PASTOR, CONGREGACIÓN Y BECARIO:", 18, 42);
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.5);
+  doc.setTextColor(...COLOR_TEXTO_OSCURO);
+  doc.text("Becario: ________________________________________________   C.I.: ______________________", 18, 48);
+  doc.text("Carrera / Univ.: ________________________________________   Iglesia: ___________________", 18, 54);
+  doc.text("Pastor Evaluador: _______________________________________   Cel.: ______________________", 18, 60);
+  doc.text("Correo Pastor: __________________________________________   Dirección: _________________", 18, 66);
+
+  const preguntas_vacias: string[][] = [
+    ["1", "Nombre completo del becario universitario", ""],
+    ["2", "¿Con qué frecuencia el becario asiste a la iglesia?", "[ ] Plena comunión  [ ] Regular  [ ] Ocasional  [ ] Casi no asiste"],
+    ["3", "¿Demuestra compromiso con el Señor y la Iglesia?", "[ ] Sí   [ ] En proceso   [ ] No"],
+    ["4", "¿Ocupa actualmente algún cargo en la iglesia?", "[ ] Sí   [ ] No  —  Cargo: ___________________________"],
+    ["5", "¿Hasta el momento cómo ha cumplido con sus cargos?", "[ ] Muy bien  [ ] Bien  [ ] Regular  [ ] Deficiente"],
+    ["6", "¿Demuestra convicción al llamado de Dios? Explique:", ""],
+    ["7", "¿En qué áreas demuestra ejemplo en la congregación?", ""],
+    ["8", "¿Demuestra compromiso con las capacitaciones y estudios bíblicos?", ""],
+    ["9", "¿Cómo es su testimonio como cristiano dentro y fuera de la iglesia?", ""],
+    ["10", "¿Cómo se relaciona con los demás miembros y líderes?", ""],
+    ["11", "¿Se encuentra desarrollando o mentoreando a nuevos líderes?", ""],
+    ["12", "Fortalezas y áreas por mejorar (debilidades) del becario", "Fortalezas:\n\nDebilidades:"],
+    ["13", "¿Cuál es su opinión general acerca del becario?", ""],
+  ];
+
+  autoTable(doc, {
+    startY: 76,
+    head: [["#", "Pregunta / Criterio Ministerial", "Respuesta del Pastor"]],
+    body: preguntas_vacias,
+    theme: "grid",
+    headStyles: {
+      fillColor: COLOR_PRIMARIO,
+      textColor: [255, 255, 255],
+      fontStyle: "bold",
+      fontSize: 7.8,
+      halign: "center",
+    },
+    bodyStyles: {
+      fontSize: 7.3,
+      textColor: COLOR_TEXTO_OSCURO,
+      cellPadding: 3,
+      minCellHeight: 11,
+    },
+    columnStyles: {
+      0: { halign: "center", cellWidth: 10 },
+      1: { fontStyle: "bold", cellWidth: 72 },
+      2: { cellWidth: 100 },
+    },
+    margin: { left: 14, right: 14, bottom: 20 },
+  });
+
+  doc.addPage();
+  agregarMembreteInstitucional(
+    doc,
+    "FORMULARIO F-03: DECLARACIÓN JURADA Y FIRMAS",
+    "Plantilla Oficial en Blanco · Firma del Pastor y Sello de la Iglesia"
+  );
+
+  const y_bloque = 42;
+  doc.setFillColor(...COLOR_GRIS_FONDO);
+  doc.roundedRect(14, y_bloque, 182, 24, 2, 2, "F");
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(14, y_bloque, 182, 24, 2, 2, "D");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.2);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text("III. DECLARACIÓN JURADA", 18, y_bloque + 6);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.4);
+  doc.setTextColor(...COLOR_TEXTO_OSCURO);
+  doc.text(
+    "Como pastor de la congregación del/la becario, declaro que todos los datos proporcionados son verídicos.",
+    18,
+    y_bloque + 12
+  );
+  doc.text(
+    "Nombre del Pastor: _______________________________________   C.I.: ___________________",
+    18,
+    y_bloque + 19
+  );
+
+  const y_firmas = y_bloque + 32;
+  doc.setDrawColor(...COLOR_PRIMARIO);
+  doc.roundedRect(14, y_firmas, 86, 44, 2, 2, "D");
+  doc.line(24, y_firmas + 26, 90, y_firmas + 26);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text("FIRMA DEL PASTOR", 57, y_firmas + 32, { align: "center" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(...COLOR_TEXTO_OSCURO);
+  doc.text("C.I.: ________________________", 57, y_firmas + 38, { align: "center" });
+
+  doc.setDrawColor(0, 123, 190);
+  doc.roundedRect(110, y_firmas, 86, 44, 2, 2, "D");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text("SELLO DE LA IGLESIA", 153, y_firmas + 8, { align: "center" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(...COLOR_TEXTO_OSCURO);
+  doc.text("Fecha: ____ / ____ / ________", 153, y_firmas + 38, { align: "center" });
+
+  return doc.output("blob");
+}
+
 export function generarPdfFormularioF03(
   id_evaluacion = 1,
   datos_vivos?: DatosFormularioF03PdfCliente
@@ -2908,6 +3035,7 @@ export async function descargarPdfConResiliencia(
     | "horas"
     | "refrigerios"
     | "f03"
+    | "f03_vacio"
     | "evento"
     | "recorridos_estudiante"
     | "asistencia_estudiante"
@@ -2991,6 +3119,9 @@ export async function descargarPdfConResiliencia(
           break;
         case "refrigerios":
           blob = await generarRefrigeriosVivo(params?.fecha_inicio, params?.fecha_fin);
+          break;
+        case "f03_vacio":
+          blob = generarPdfFormularioF03Vacio();
           break;
         case "f03": {
           const { clienteApi } = await import("@/lib/cliente-api");
